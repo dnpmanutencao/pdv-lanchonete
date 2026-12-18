@@ -4,7 +4,8 @@
  * =============================================================================
  *  - Os dados ficam NESTA planilha (do dono). Funcionários NÃO têm acesso a ela:
  *    tudo passa por este servidor, que confere login, permissões e regras.
- *  - Login individual com Google (ID token verificado aqui).
+ *  - Login individual com usuário e senha do próprio sistema (senha com hash
+ *    e sal, bloqueio por tentativas, troca obrigatória no primeiro acesso).
  *  - Movimentações financeiras nunca são apagadas: só cancelamento/estorno com
  *    motivo, responsável, data e hora. Tudo vai para a aba Auditoria.
  *  - Proteção contra duplicidade (chave idempotente + trava + alerta).
@@ -13,8 +14,8 @@
  *  INSTALAÇÃO (uma vez):
  *   1. Crie uma planilha Google nova (ex.: "Vai um Café - Sistema").
  *   2. Extensões › Apps Script. Apague o conteúdo e cole ESTE arquivo inteiro.
- *   3. Salve, escolha a função "instalar" no menu e clique em Executar.
- *      Autorize com a conta do dono.
+ *   3. Salve, escolha a função "instalar" e clique em Executar. Autorize.
+ *      Veja em "Registro de execução" o usuário "suporte" e a senha inicial.
  *   4. Implantar › Nova implantação › tipo "App da Web":
  *        Executar como: Eu  |  Quem pode acessar: Qualquer pessoa
  *      Copie a URL do app da Web (termina em /exec).
@@ -22,7 +23,7 @@
  */
 
 const VERSION = '2.0.0';
-const CLIENT_ID = '292400696874-1skdmsr1a6cup6eabvt26ms0v72robi6.apps.googleusercontent.com';
+const SUPORTE = 'suporte';
 const TZ = 'America/Sao_Paulo';
 const BACKUP_FOLDER = 'PDV - Backups (não apagar)';
 const FILES_FOLDER = 'PDV - Comprovantes';
@@ -30,7 +31,7 @@ const KEEP_BACKUPS = 30;
 
 const SCHEMA = {
   Config: ['chave', 'valor', 'atualizadoEm', 'atualizadoPor'],
-  Usuarios: ['email', 'nome', 'perfil', 'ativo', 'pinHash', 'criadoEm', 'criadoPor', 'ultimoAcesso'],
+  Usuarios: ['email', 'nome', 'perfil', 'ativo', 'pinHash', 'criadoEm', 'criadoPor', 'ultimoAcesso', 'senhaHash', 'senhaSalt', 'trocarSenha', 'tentativas', 'bloqueadoAte'],
   Clientes: ['id', 'nome', 'apelido', 'telefone', 'cpf', 'obs', 'limite', 'prazoDias', 'bloqueado', 'motivoBloqueio', 'ativo', 'criadoEm', 'criadoPor', 'atualizadoEm', 'atualizadoPor'],
   Produtos: ['id', 'tipo', 'nome', 'categoria', 'unidade', 'preco', 'custo', 'estoque', 'estoqueMin', 'ativo', 'criadoEm', 'atualizadoEm', 'atualizadoPor'],
   Insumos: ['id', 'nome', 'unidade', 'custo', 'estoque', 'estoqueMin', 'atualizadoEm', 'atualizadoPor'],
@@ -44,7 +45,7 @@ const SCHEMA = {
 
 const TEXT_COLS = ['id', 'data', 'email', 'chave', 'criadoEm', 'atualizadoEm', 'canceladoEm', 'estornadoEm', 'ultimoAcesso',
   'vencimento', 'telefone', 'cpf', 'vendaId', 'clienteId', 'produtoId', 'insumoId', 'entidadeId', 'idem', 'pinHash',
-  'usuario', 'operador', 'criadoPor', 'atualizadoPor', 'canceladoPor', 'estornadoPor', 'autorizadoPor', 'transacao', 'baixa', 'antes', 'depois'];
+  'usuario', 'operador', 'senhaHash', 'senhaSalt', 'bloqueadoAte', 'criadoPor', 'atualizadoPor', 'canceladoPor', 'estornadoPor', 'autorizadoPor', 'transacao', 'baixa', 'antes', 'depois'];
 
 const DEFAULT_FORMAS = [
   { id: 'dinheiro', nome: 'Dinheiro', tipo: 'dinheiro', taxa: 0, ativo: true },
@@ -113,7 +114,7 @@ function validCpf(c) {
   return true;
 }
 function json(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
-function ownerEmail() { return String(Session.getEffectiveUser().getEmail() || '').toLowerCase(); }
+function ownerEmail() { return SUPORTE; }
 
 /* ============================ Banco (planilha) ============================ */
 const DB = {
@@ -214,20 +215,35 @@ function instalar() {
   DB._c = {};
   const cfg = cfgAll();
   Object.keys(DEFAULT_CONFIG).forEach((k) => { if (!DB.find('Config', 'chave', k)) setCfg(k, cfg[k], null); });
-  const owner = ownerEmail();
-  if (!DB.find('Usuarios', 'email', owner)) {
-    DB.insert('Usuarios', [{ email: owner, nome: 'Administrador', perfil: 'admin', ativo: 'true', pinHash: '', criadoEm: now(), criadoPor: 'instalação', ultimoAcesso: '' }]);
-  }
   const props = PropertiesService.getScriptProperties();
   if (!props.getProperty('salt')) props.setProperty('salt', Utilities.getUuid());
+  let senha = '';
+  if (!DB.find('Usuarios', 'email', SUPORTE)) {
+    senha = senhaTemp();
+    DB.insert('Usuarios', [Object.assign({ email: SUPORTE, nome: 'Suporte', perfil: 'admin', ativo: 'true', pinHash: '', criadoEm: now(), criadoPor: 'instalação', ultimoAcesso: '', tentativas: 0, bloqueadoAte: '' }, novaSenhaCampos(senha, true))]);
+  }
   ScriptApp.getProjectTriggers().forEach((t) => {
     if (['backupDiario', 'testeSemanal'].indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('backupDiario').timeBased().everyDays(1).atHour(3).inTimezone(TZ).create();
   ScriptApp.newTrigger('testeSemanal').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(4).inTimezone(TZ).create();
   pasta(BACKUP_FOLDER); pasta(FILES_FOLDER);
-  audit(null, 'INSTALACAO', 'Sistema', VERSION, null, { owner }, '', '');
-  Logger.log('Instalado. Administrador: ' + owner + '. Agora: Implantar › Nova implantação › App da Web (Executar como: Eu; Acesso: Qualquer pessoa).');
+  audit(null, 'INSTALACAO', 'Sistema', VERSION, null, null, '', '');
+  Logger.log(senha ? 'Instalado. Usuário: suporte | Senha inicial: ' + senha + ' (será pedida a troca no 1º acesso).' : 'Atualizado. Usuário suporte já existia.');
+  Logger.log('Agora: Implantar › Nova implantação › App da Web (Executar como: Eu; Quem pode acessar: Qualquer pessoa).');
+  return senha;
+}
+
+/** Rode pelo editor se perder a senha do usuário suporte. */
+function redefinirSenhaSuporte() {
+  DB._c = {};
+  const u = DB.find('Usuarios', 'email', SUPORTE);
+  const senha = senhaTemp();
+  Object.assign(u, novaSenhaCampos(senha, true), { ativo: 'true', perfil: 'admin', tentativas: 0, bloqueadoAte: '' });
+  DB.update('Usuarios', u);
+  audit(null, 'SENHA_REDEFINIDA', 'Usuario', SUPORTE, null, null, 'pelo editor do script', '');
+  Logger.log('Usuário: suporte | Nova senha: ' + senha);
+  return senha;
 }
 
 /* ============================ HTTP ============================ */
@@ -241,6 +257,7 @@ function doPost(e) {
     const user = sessao(req.token);
     const a = ACTIONS[req.action];
     if (!a) throw E('Ação desconhecida: ' + req.action);
+    if (user.trocarSenha && ['alterarSenha', 'logout', 'ping'].indexOf(req.action) < 0) throw E('Troque sua senha para continuar.', 'TROCAR_SENHA');
     if (a.admin && user.perfil !== 'admin') throw E('Apenas o administrador pode fazer isso.', 'PERMISSAO');
     const idem = str(req.idem, 60);
     const cache = CacheService.getScriptCache();
@@ -266,36 +283,42 @@ function withLock(fn) {
 /* ============================ Sessão / Login ============================ */
 function ttl() { return Math.min(21600, Math.max(300, Math.round(num(cfgAll().sessaoMinutos) * 60) || 1800)); }
 
-function verificarIdToken(t) {
-  const r = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(t), { muteHttpExceptions: true });
-  if (r.getResponseCode() !== 200) throw E('Login Google inválido. Tente novamente.', 'SESSAO');
-  const p = JSON.parse(r.getContentText());
-  if (p.aud !== CLIENT_ID) throw E('Login de outro aplicativo recusado.', 'SESSAO');
-  if (!isTrue(p.email_verified)) throw E('E-mail Google não verificado.', 'SESSAO');
-  if (Number(p.exp) * 1000 < Date.now()) throw E('Login expirado. Entre novamente.', 'SESSAO');
-  return { email: String(p.email).toLowerCase(), nome: p.name || '' };
+function hex(bytes) { return bytes.map((x) => ('0' + (x & 0xff).toString(16)).slice(-2)).join(''); }
+function hashSenha(senha, salt) {
+  let h = salt + ':' + senha;
+  for (let i = 0; i < 1500; i++) h = hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, h + salt, Utilities.Charset.UTF_8));
+  return h;
 }
+function senhaTemp() {
+  const c = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let s = '';
+  for (let i = 0; i < 10; i++) s += c[Math.floor(Math.random() * c.length)];
+  return s;
+}
+function validarSenha(s) { if (String(s || '').length < 6) throw E('A senha deve ter pelo menos 6 caracteres.'); return String(s); }
+function novaSenhaCampos(senha, trocar) { const salt = Utilities.getUuid(); return { senhaSalt: salt, senhaHash: hashSenha(senha, salt), trocarSenha: String(!!trocar) }; }
+function pubUser(u) { return { email: u.email, nome: u.nome, perfil: u.perfil, owner: u.email === SUPORTE, temPin: !!u.pinHash, trocarSenha: isTrue(u.trocarSenha) }; }
 
 function login(p) {
-  const g = verificarIdToken(str(p.idToken, 5000));
-  const owner = ownerEmail();
-  let u = DB.find('Usuarios', 'email', g.email);
-  if (!u && g.email === owner) {
-    u = { email: owner, nome: g.nome || 'Administrador', perfil: 'admin', ativo: 'true', pinHash: '', criadoEm: now(), criadoPor: 'sistema', ultimoAcesso: '' };
-    DB.insert('Usuarios', [u]);
+  const usuario = str(p.usuario, 40).toLowerCase();
+  const u = DB.find('Usuarios', 'email', usuario);
+  const negar = (m) => { audit({ email: usuario }, 'LOGIN_NEGADO', 'Usuario', usuario, null, null, m, ''); return E('Usuário ou senha inválidos.', 'SESSAO'); };
+  if (!u || !u.senhaHash) throw negar('Usuário inexistente');
+  if (u.bloqueadoAte && String(u.bloqueadoAte) > now()) throw E('Acesso bloqueado por tentativas erradas até ' + String(u.bloqueadoAte).slice(11, 16) + '. Aguarde ou peça ao administrador para redefinir a senha.', 'SESSAO');
+  if (hashSenha(String(p.senha || ''), u.senhaSalt) !== u.senhaHash) {
+    u.tentativas = num(u.tentativas) + 1;
+    if (u.tentativas >= 5) { u.bloqueadoAte = Utilities.formatDate(new Date(Date.now() + 15 * 60000), TZ, "yyyy-MM-dd'T'HH:mm:ss"); u.tentativas = 0; }
+    DB.update('Usuarios', u);
+    throw negar('Senha incorreta');
   }
-  if (!u || !isTrue(u.ativo)) {
-    audit({ email: g.email }, 'LOGIN_NEGADO', 'Usuario', g.email, null, null, u ? 'Usuário inativo' : 'E-mail não cadastrado', '');
-    throw E('O e-mail ' + g.email + ' não tem acesso. Peça ao administrador para cadastrá-lo em Configurações › Usuários.', 'SESSAO');
-  }
-  if (!u.nome && g.nome) u.nome = g.nome;
-  u.ultimoAcesso = now();
+  if (!isTrue(u.ativo)) throw negar('Usuário inativo');
+  u.tentativas = 0; u.bloqueadoAte = ''; u.ultimoAcesso = now();
   DB.update('Usuarios', u);
   const token = Utilities.getUuid() + Utilities.getUuid().replace(/-/g, '');
   CacheService.getScriptCache().put('s:' + token, JSON.stringify({ email: u.email }), ttl());
   audit({ email: u.email }, 'LOGIN', 'Usuario', u.email, null, null, '', '');
-  const user = { email: u.email, nome: u.nome, perfil: u.perfil, owner: u.email === owner, temPin: !!u.pinHash };
-  return { ok: true, token, user, sessaoMinutos: num(cfgAll().sessaoMinutos) || 30, data: dados(user) };
+  const user = pubUser(u);
+  return { ok: true, token, user, sessaoMinutos: num(cfgAll().sessaoMinutos) || 30, data: user.trocarSenha ? null : dados(user) };
 }
 
 function sessao(token) {
@@ -307,7 +330,7 @@ function sessao(token) {
   const u = DB.find('Usuarios', 'email', s.email);
   if (!u || !isTrue(u.ativo)) { c.remove('s:' + token); throw E('Seu acesso foi desativado.', 'SESSAO'); }
   c.put('s:' + token, raw, ttl());
-  return { email: u.email, nome: u.nome, perfil: u.perfil, owner: u.email === ownerEmail(), temPin: !!u.pinHash, token };
+  return Object.assign(pubUser(u), { token });
 }
 
 function dados(user) {
@@ -511,7 +534,33 @@ function testeSemanal() { withLock(() => { const r = testarRestauracaoInt(); aud
 
 /* ============================ Ações ============================ */
 const ACTIONS = {
-  bootstrap: { read: true, run: (u) => ({ data: dados(u), user: { email: u.email, nome: u.nome, perfil: u.perfil, owner: u.owner, temPin: u.temPin } }) },
+  bootstrap: { read: true, run: (u) => ({ data: dados(u), user: { email: u.email, nome: u.nome, perfil: u.perfil, owner: u.owner, temPin: u.temPin, trocarSenha: u.trocarSenha } }) },
+  alterarSenha: {
+    run(user, p) {
+      const u = DB.find('Usuarios', 'email', user.email);
+      if (hashSenha(String(p.atual || ''), u.senhaSalt) !== u.senhaHash) throw E('Senha atual incorreta.');
+      const nova = validarSenha(p.nova);
+      if (nova === p.atual) throw E('A nova senha deve ser diferente da atual.');
+      Object.assign(u, novaSenhaCampos(nova, false));
+      DB.update('Usuarios', u);
+      audit(user, 'SENHA_ALTERADA', 'Usuario', u.email, null, null, '', '');
+      const pu = pubUser(u);
+      return { user: pu, data: dados(pu) };
+    }
+  },
+  redefinirSenha: {
+    admin: true,
+    run(user, p) {
+      const u = DB.find('Usuarios', 'email', str(p.email, 40).toLowerCase());
+      if (!u) throw E('Usuário não encontrado.');
+      if (u.email === SUPORTE && user.email !== SUPORTE) throw E('Só o próprio suporte redefine a senha do suporte.');
+      const senha = senhaTemp();
+      Object.assign(u, novaSenhaCampos(senha, true), { tentativas: 0, bloqueadoAte: '' });
+      DB.update('Usuarios', u);
+      audit(user, 'SENHA_REDEFINIDA', 'Usuario', u.email, null, null, '', '');
+      return { senhaTemporaria: senha };
+    }
+  },
   ping: { read: true, run: () => ({ agora: now() }) },
   logout: { read: true, run: (u) => { CacheService.getScriptCache().remove('s:' + u.token); return {}; } },
 
@@ -890,20 +939,26 @@ const ACTIONS = {
     admin: true,
     run(user, p) {
       const x = p.usuario || {};
-      const email = str(x.email, 120).toLowerCase();
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw E('E-mail inválido.');
+      const email = str(x.email, 40).toLowerCase();
+      if (!/^[a-z0-9._-]{3,30}$/.test(email)) throw E('Usuário deve ter de 3 a 30 caracteres: letras, números, ponto, hífen ou _ (sem espaços).');
       const perfil = x.perfil === 'admin' ? 'admin' : 'funcionario';
       const ativo = x.ativo === undefined ? true : isTrue(x.ativo);
       const cur = DB.find('Usuarios', 'email', email);
-      if (email === ownerEmail() && (perfil !== 'admin' || !ativo)) throw E('O dono do sistema é sempre administrador ativo.');
+      if (email === SUPORTE && (perfil !== 'admin' || !ativo)) throw E('O usuário de suporte é sempre administrador ativo.');
+      if (email === SUPORTE && user.email !== SUPORTE) throw E('Só o suporte altera o usuário de suporte.');
       if (cur && email === user.email && (perfil !== 'admin' || !ativo)) throw E('Você não pode remover seu próprio acesso de administrador.');
       const antes = cur ? Object.assign({}, cur, { pinHash: cur.pinHash ? '***' : '' }) : null;
       const o = cur || { email, criadoEm: now(), criadoPor: user.email, pinHash: '', ultimoAcesso: '' };
       o.nome = str(x.nome, 60) || o.nome || email.split('@')[0];
       o.perfil = perfil; o.ativo = String(ativo);
+      let senhaTemporaria = '';
+      if (!cur) {
+        senhaTemporaria = x.senha ? validarSenha(x.senha) : senhaTemp();
+        Object.assign(o, novaSenhaCampos(senhaTemporaria, true), { tentativas: 0, bloqueadoAte: '' });
+      }
       if (cur) DB.update('Usuarios', o); else DB.insert('Usuarios', [o]);
       audit(user, cur ? 'USUARIO_ALTERADO' : 'USUARIO_CRIADO', 'Usuario', email, antes, { email, nome: o.nome, perfil, ativo }, '', '');
-      return { patch: { Usuarios: [{ email, nome: o.nome, perfil, ativo: o.ativo, temPin: !!o.pinHash, ultimoAcesso: o.ultimoAcesso, criadoEm: o.criadoEm }] } };
+      return { senhaTemporaria, patch: { Usuarios: [{ email, nome: o.nome, perfil, ativo: o.ativo, temPin: !!o.pinHash, ultimoAcesso: o.ultimoAcesso, criadoEm: o.criadoEm }] } };
     }
   },
 

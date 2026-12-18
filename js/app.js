@@ -314,7 +314,7 @@ const Ops = {
           p.autorizacao = { pin };
           continue;
         }
-        if (e.codigo === 'SESSAO') return null;
+        if (e.codigo === 'SESSAO' || e.codigo === 'TROCAR_SENHA') return null;
         if (!opts.silent) UI.toast(e.message, 'err');
         return null;
       }
@@ -513,7 +513,6 @@ const App = {
   async logout() {
     if (!(await UI.confirm('Sair do sistema neste aparelho?', 'Sair'))) return;
     try { await Api.call('logout', {}, { tries: 1 }); } catch (e) { /* ignora */ }
-    Auth.googleSignOut();
     this.lock('');
   },
 
@@ -530,24 +529,45 @@ const App = {
     err.innerHTML = msg ? UI.icon('alert') + '<span>' + U.esc(msg) + '</span>' : '';
     const hasBackend = !!Auth.backendUrl();
     U.$('#backend-box').hidden = hasBackend;
-    U.$('#gbtn').hidden = !hasBackend;
+    U.$('#login-form').hidden = !hasBackend;
     U.$('#backend-change').parentElement.hidden = Auth.backendFixed();
-    if (hasBackend) {
-      Auth.renderButton(U.$('#gbtn'), (cred) => this.onCredential(cred)).catch((e) => { err.hidden = false; err.textContent = e.message; });
-    }
+    U.$('#lg-pass').value = '';
+    if (hasBackend) setTimeout(() => U.$(U.$('#lg-user').value ? '#lg-pass' : '#lg-user').focus(), 60);
   },
 
-  async onCredential(cred) {
+  async entrar(usuario, senha) {
     UI.loading('Entrando…');
     try {
-      const j = await Api.login(cred);
+      const j = await Api.login(usuario.trim().toLowerCase(), senha);
       Auth.save({ token: j.token, user: j.user, sessaoMinutos: j.sessaoMinutos });
+      if (j.user.trocarSenha) { UI.loading(false); await this.trocarSenha(true); return; }
       Store.load(j.data);
       this.start();
       UI.toast(`Olá, ${(j.user.nome || '').split(' ')[0] || 'bem-vindo'}!`);
     } catch (e) {
       this.showLogin(e.message);
     } finally { UI.loading(false); }
+  },
+
+  async trocarSenha(obrigatoria) {
+    const r = await UI.modal({
+      title: obrigatoria ? 'Crie sua nova senha' : 'Alterar minha senha', icon: 'key',
+      body: `${obrigatoria ? `<div class="alert alert-info">${UI.icon('info')}<span>No primeiro acesso (ou após redefinição) é preciso trocar a senha temporária.</span></div>` : ''}
+        <label class="field"><span>Senha atual${obrigatoria ? ' (temporária)' : ''}</span><input name="atual" type="password" autocomplete="current-password"></label>
+        <label class="field"><span>Nova senha</span><input name="nova" type="password" autocomplete="new-password"><span class="hint">Mínimo 6 caracteres. Evite datas e sequências.</span></label>
+        <label class="field"><span>Repita a nova senha</span><input name="nova2" type="password" autocomplete="new-password"></label>`,
+      actions: [{ label: obrigatoria ? 'Sair' : 'Cancelar', value: null }, { label: 'Salvar senha', value: 'ok', cls: 'btn-primary' }],
+      validate: async (el) => {
+        const d = UI.formValues(el);
+        if (d.nova.length < 6) return 'A nova senha deve ter pelo menos 6 caracteres.';
+        if (d.nova !== d.nova2) return 'As senhas não conferem.';
+        try { UI.loading('Salvando…'); await Api.call('alterarSenha', { atual: d.atual, nova: d.nova }, { tries: 1 }); return ''; }
+        catch (e) { return e.message; } finally { UI.loading(false); }
+      }
+    });
+    if (!r) { if (obrigatoria) this.lock(''); return; }
+    UI.toast('Senha alterada.');
+    if (obrigatoria) this.start();
   }
 };
 
@@ -1052,7 +1072,7 @@ const Config = {
     el.innerHTML = `<div class="layout-2"><div class="card"><div class="card-h"><h3>${UI.icon('users')} Usuários</h3><button class="btn btn-sm btn-primary" data-novo>${UI.icon('userPlus', 'sm')}Adicionar</button></div>
       <div class="card-b flush">${lista.map((u) => `<div class="list-item" data-u="${U.esc(u.email)}">${UI.avatar(u.nome || u.email)}
         <div class="li-main"><div class="li-title">${U.esc(u.nome || u.email)} ${UI.badge(u.perfil === 'admin' ? 'Administrador' : 'Funcionário', u.perfil === 'admin' ? 'brand' : '')} ${U.isTrue(u.ativo) ? '' : UI.badge('inativo', 'danger')} ${u.email === Store.info.owner ? UI.badge('dono') : ''}</div>
-        <div class="li-sub">${U.esc(u.email)} · último acesso ${u.ultimoAcesso ? U.fmtDateTime(u.ultimoAcesso) : 'nunca'}</div></div>${UI.icon('chevron')}</div>`).join('')}</div></div>
+        <div class="li-sub">usuário: ${U.esc(u.email)} · último acesso ${u.ultimoAcesso ? U.fmtDateTime(u.ultimoAcesso) : 'nunca'}</div></div>${UI.icon('chevron')}</div>`).join('')}</div></div>
       <div><div class="card"><div class="card-h"><h3>${UI.icon('key')} Meu PIN de autorização</h3>${meu.temPin ? UI.badge('definido', 'success') : UI.badge('não definido', 'warning')}</div><div class="card-b">
         <p class="small text-2">Com o PIN, você autoriza no balcão exceções feitas por funcionários (limite, conta vencida, cliente bloqueado) e correções (cancelamentos e estornos), sem precisar entrar com a sua conta.</p>
         <button class="btn btn-soft" data-pin>${UI.icon('key')}${meu.temPin ? 'Trocar PIN' : 'Definir PIN'}</button>
@@ -1060,7 +1080,7 @@ const Config = {
       <div class="card"><div class="card-h"><h3>${UI.icon('shield')} Perfis</h3></div><div class="card-b small">
         <p><b>Funcionário:</b> vende, lança fiado, registra pagamentos, cadastra e consulta clientes e extratos.</p>
         <p><b>Administrador:</b> tudo do funcionário + produtos e preços, limites e bloqueios, cancelamentos/estornos, relatórios, usuários, backup e auditoria.</p>
-        <p class="muted xs">Cada pessoa entra com a própria conta Google. Não compartilhe contas: o histórico registra quem fez cada operação.</p>
+        <p class="muted xs">Cada pessoa tem usuário e senha próprios. Não compartilhe acessos: o histórico registra quem fez cada operação. O usuário <b>suporte</b> é do responsável técnico.</p>
       </div></div></div></div>`;
     U.$('[data-novo]', el).addEventListener('click', () => this.editarUsuario(null));
     U.$$('[data-u]', el).forEach((x) => x.addEventListener('click', () => this.editarUsuario(Store.data.Usuarios.find((u) => u.email === x.dataset.u))));
@@ -1071,17 +1091,43 @@ const Config = {
     const novo = !u;
     const r = await UI.modal({
       title: novo ? 'Adicionar usuário' : 'Editar usuário', icon: 'user',
-      body: `${UI.field('E-mail Google', 'email', u ? u.email : '', `type="email" ${novo ? '' : 'readonly'} autocomplete="off"`, 'A pessoa entra com este e-mail (Gmail ou Google Workspace).')}
-        ${UI.field('Nome', 'nome', u ? u.nome : '', 'maxlength="60"')}
+      body: `${UI.field('Nome', 'nome', u ? u.nome : '', 'maxlength="60"')}
+        ${UI.field('Usuário (login)', 'email', u ? u.email : '', `${novo ? '' : 'readonly'} autocapitalize="none" autocomplete="off" spellcheck="false" maxlength="30"`, 'Letras, números, ponto ou hífen. Ex.: ana, joao.silva')}
+        ${novo ? UI.field('Senha inicial (opcional)', 'senha', '', 'type="text" autocomplete="off" maxlength="40"', 'Vazio = o sistema gera uma. A pessoa troca no primeiro acesso.') : ''}
         ${UI.select('Perfil', 'perfil', [['funcionario', 'Funcionário'], ['admin', 'Administrador']], u ? u.perfil : 'funcionario')}
-        ${UI.check('Acesso ativo', 'ativo', u ? U.isTrue(u.ativo) : true)}
-        <div class="alert alert-info">${UI.icon('info')}<span>Enquanto o app Google estiver “Em teste”, adicione este e-mail também em Google Cloud › Público-alvo › Usuários de teste.</span></div>`,
-      actions: [{ label: 'Cancelar', value: null }, { label: 'Salvar', value: 'ok', cls: 'btn-primary' }],
-      validate(el) { return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(el.querySelector('[name=email]').value.trim()) ? '' : 'Informe um e-mail válido.'; }
+        ${UI.check('Acesso ativo', 'ativo', u ? U.isTrue(u.ativo) : true)}`,
+      actions: [...(!novo ? [{ label: 'Redefinir senha', value: 'reset', cls: 'btn-ghost', icon: 'key', keepOpen: true }] : []), { label: 'Cancelar', value: null }, { label: 'Salvar', value: 'ok', cls: 'btn-primary' }],
+      onAction: async (v, el, { close }) => {
+        if (v !== 'reset') return;
+        if (!(await UI.confirm(`Gerar nova senha temporária para "${u.email}"? A senha atual deixa de funcionar.`, 'Gerar senha'))) return;
+        close(null);
+        const j = await Ops.run('redefinirSenha', { email: u.email });
+        if (j) this.mostrarSenha(u.email, j.senhaTemporaria);
+      },
+      validate(el) {
+        const l = el.querySelector('[name=email]').value.trim().toLowerCase();
+        if (!/^[a-z0-9._-]{3,30}$/.test(l)) return 'Usuário: 3 a 30 caracteres, sem espaços nem acentos.';
+        const s = el.querySelector('[name=senha]');
+        return s && s.value && s.value.length < 6 ? 'A senha deve ter pelo menos 6 caracteres.' : '';
+      }
     });
     if (!r) return;
-    const j = await Ops.run('salvarUsuario', { usuario: { email: r.data.email.trim(), nome: r.data.nome, perfil: r.data.perfil, ativo: r.data.ativo } }, { ok: 'Usuário salvo.' });
-    if (j) this.render(this.view);
+    const j = await Ops.run('salvarUsuario', { usuario: { email: r.data.email.trim().toLowerCase(), nome: r.data.nome, perfil: r.data.perfil, ativo: r.data.ativo, senha: r.data.senha || '' } }, { ok: 'Usuário salvo.' });
+    if (!j) return;
+    if (j.senhaTemporaria) await this.mostrarSenha(r.data.email.trim().toLowerCase(), j.senhaTemporaria);
+    this.render(this.view);
+  },
+
+  async mostrarSenha(usuario, senha) {
+    const link = location.origin + location.pathname;
+    await UI.modal({
+      title: 'Acesso criado', icon: 'key',
+      body: `<p>Passe estes dados para a pessoa. A senha é temporária e será trocada no primeiro acesso.</p>
+        <div class="stat-row"><div class="stat"><span>Usuário</span><b class="mono">${U.esc(usuario)}</b></div><div class="stat"><span>Senha temporária</span><b class="mono">${U.esc(senha)}</b></div></div>
+        <p class="small muted mt">Endereço: ${U.esc(link)}</p>`,
+      actions: [{ label: 'Copiar', value: 'c', icon: 'copy', keepOpen: true }, { label: 'Pronto', value: null, cls: 'btn-primary' }],
+      onAction: () => U.copy(`Acesso ao sistema ${Store.config.fantasia || Store.config.nome || ''}\nEndereço: ${link}\nUsuário: ${usuario}\nSenha temporária: ${senha}`)
+    });
   },
 
   async definirPin() {
@@ -1123,7 +1169,7 @@ const Config = {
       <div><div class="card"><div class="card-h"><h3>${UI.icon('shield')} Segurança e LGPD</h3></div><div class="card-b small">
         <ul style="padding-left:1.1rem;margin:0" class="stack">
           <li>Dados na planilha do dono; funcionários não acessam a planilha, só o sistema.</li>
-          <li>Login individual Google, sessão encerrada após ${U.esc(e.sessaoMinutos)} min sem uso, conexão HTTPS.</li>
+          <li>Usuário e senha individuais (senha com hash e sal, bloqueio após 5 tentativas erradas, troca obrigatória da senha temporária), sessão encerrada após ${U.esc(e.sessaoMinutos)} min sem uso, conexão HTTPS.</li>
           <li>Nenhuma movimentação é apagada: cancelamento/estorno com motivo, responsável e horário.</li>
           <li>CPF é opcional. Cliente com saldo zerado pode ser <b>anonimizado</b> (remove dados pessoais e mantém o histórico financeiro).</li>
           <li>Acessos, alterações e exceções ficam na Auditoria.</li>
@@ -1224,6 +1270,9 @@ function boot() {
   });
   U.$('#backend-change').addEventListener('click', (e) => { e.preventDefault(); Auth.clearBackend(); App.showLogin(); });
   U.$('#btn-logout').addEventListener('click', () => App.logout());
+  U.$('#btn-senha').addEventListener('click', () => App.trocarSenha(false));
+  U.$('#login-form').addEventListener('submit', (e) => { e.preventDefault(); App.entrar(U.$('#lg-user').value, U.$('#lg-pass').value); });
+  Api.on('trocarSenha', () => { UI.loading(false); App.trocarSenha(true); });
   U.$('#btn-menu').addEventListener('click', () => App.toggleMenu(true));
   U.$('#sb-overlay').addEventListener('click', () => App.toggleMenu(false));
   U.$('#status-pill').addEventListener('click', () => App.pendencias());
@@ -1241,7 +1290,7 @@ function boot() {
     UI.loading('Carregando…');
     Api.call('bootstrap', {}, { tries: 2 })
       .then((j) => { Auth.setUser(j.user); App.start(); })
-      .catch((e) => App.showLogin(e.codigo === 'SESSAO' ? e.message : (e.codigo === 'REDE' ? 'Sem conexão com o servidor. Verifique a internet.' : e.message)))
+      .catch((e) => (e.codigo === 'TROCAR_SENHA' ? null : App.showLogin(e.codigo === 'SESSAO' ? e.message : (e.codigo === 'REDE' ? 'Sem conexão com o servidor. Verifique a internet.' : e.message))))
       .finally(() => UI.loading(false));
   } else {
     App.showLogin();

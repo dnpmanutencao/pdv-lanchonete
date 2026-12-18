@@ -14,7 +14,6 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
-  <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body class="paper-80">
 
@@ -36,7 +35,7 @@
     <div class="login-form">
       <div class="login-card">
         <h2 id="login-title">Entrar</h2>
-        <p class="muted" id="login-sub">Use a sua conta Google pessoal. Cada funcionário tem o próprio acesso.</p>
+        <p class="muted" id="login-sub">Use o usuário e a senha criados pelo administrador.</p>
         <div id="login-error" class="alert alert-danger" hidden></div>
         <div id="backend-box" hidden>
           <label class="field"><span>URL do servidor (Apps Script)</span>
@@ -45,8 +44,12 @@
           </label>
           <button id="backend-save" class="btn btn-primary btn-block">Salvar servidor</button>
         </div>
-        <div id="gbtn" class="gbtn"></div>
-        <div class="login-note"><span data-ico="shield"></span><span>Acesso somente para e-mails cadastrados pelo administrador. A sessão é encerrada após um período sem uso.</span></div>
+        <form id="login-form" class="mt" autocomplete="on">
+          <label class="field"><span>Usuário</span><input id="lg-user" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+          <label class="field"><span>Senha</span><input id="lg-pass" name="password" type="password" autocomplete="current-password" required></label>
+          <button class="btn btn-primary btn-lg btn-block" type="submit">Entrar</button>
+        </form>
+        <div class="login-note mt"><span data-ico="shield"></span><span>Cada pessoa tem o próprio acesso. Não compartilhe sua senha: o sistema registra quem fez cada operação.</span></div>
         <p class="xs muted mt"><a href="#" id="backend-change">Alterar servidor</a> · <span id="app-version"></span></p>
       </div>
     </div>
@@ -60,6 +63,7 @@
       <div class="sb-foot">
         <div class="avatar" id="sb-avatar"></div>
         <div class="who"><b id="sb-user"></b><small id="sb-role"></small></div>
+        <button class="btn btn-ghost btn-icon btn-sm" id="btn-senha" title="Alterar minha senha" aria-label="Alterar minha senha"><span data-ico="key"></span></button>
         <button class="btn btn-ghost btn-icon btn-sm" id="btn-logout" title="Sair" aria-label="Sair"><span data-ico="logout"></span></button>
       </div>
     </aside>

@@ -4,46 +4,42 @@ Sistema de **vendas e controle de fiados** para cafeteria, lanchonete e sorveter
 Custo zero: front-end no **GitHub Pages** e servidor + banco no **Google Apps Script + Google Planilhas** da conta do dono.
 
 - **App:** https://dnpmanutencao.github.io/pdv-lanchonete/
-- **Servidor:** `apps-script/Code.gs`, instalado uma vez na conta Google do estabelecimento.
+- **Servidor:** `apps-script/Code.gs`, um por cliente, na conta Google do suporte.
 
 ## Arquitetura
 
 ```
-Celular / tablet / PC (navegador)
-   │  Login Google individual (ID token)
-   ▼
-GitHub Pages ── HTTPS ──► Apps Script (executa como o DONO)
-                               │  confere sessão, perfil, regras,
-                               │  chave anti-duplicidade e grava auditoria
-                               ▼
-                         Planilha do dono (banco)  +  Drive (comprovantes, backups)
+Celular / tablet / PC  ── usuário e senha ──►  GitHub Pages (app)
+                                                   │ HTTPS
+                                                   ▼
+                          Apps Script do CLIENTE (na conta do SUPORTE)
+                          confere sessão, perfil, regras, anti-duplicidade, auditoria
+                                                   │
+                                Planilha do cliente + Drive (comprovantes, backups)
 ```
 
-- Funcionários **não têm acesso à planilha**. Tudo passa pelo servidor, que aplica as permissões.
-- Movimentações financeiras **nunca são apagadas nem editadas**. A correção é feita por cancelamento ou estorno, com motivo, responsável, data e hora.
-- O servidor só aceita login com o Client ID deste app, e só de e-mails cadastrados em **Configurações › Usuários**.
+- **Um servidor e uma planilha por cliente**, todos na conta Google do suporte (DNP). O cliente não precisa de conta Google nem de configurar nada.
+- **Login por usuário e senha** do próprio sistema: senha guardada com hash e sal, bloqueio de 15 min após 5 erros e troca obrigatória da senha temporária.
+- Ninguém além do suporte acessa a planilha. Tudo passa pelo servidor.
+- Movimentações financeiras **nunca são apagadas nem editadas**. Correções são feitas por cancelamento ou estorno, com motivo, responsável, data e hora.
 
-## Instalação do servidor (uma vez, ~10 min)
+## Novo cliente (≈5 min, na conta do suporte)
 
-1. Com a conta Google **do dono**, crie uma planilha nova em sheets.new, por exemplo com o nome *Vai um Café - Sistema*.
-2. Abra **Extensões › Apps Script**, apague o código de exemplo e cole todo o conteúdo de `apps-script/Code.gs`. Salve.
-3. No topo, escolha a função **`instalar`** e clique em **Executar**. Autorize com a conta do dono (avançado › acessar projeto).
-   Isso cria as abas, cadastra o dono como administrador e agenda o **backup diário (3h)** e o **teste semanal de restauração**.
-4. Clique em **Implantar › Nova implantação › ⚙ › App da Web**:
-   - *Executar como:* **Eu**
-   - *Quem pode acessar:* **Qualquer pessoa**
+1. Crie uma planilha em **sheets.new** com o nome *NomeDoCliente - Sistema*.
+2. Abra **Extensões › Apps Script**, apague o código de exemplo, cole todo o `apps-script/Code.gs` e salve.
+3. Escolha a função **`instalar`**, clique em **Executar** e autorize.
+   O **Registro de execução** mostra o usuário **suporte** e a **senha inicial**.
+4. Clique em **Implantar › Nova implantação › App da Web**, com *Executar como:* **Eu** e *Quem pode acessar:* **Qualquer pessoa**. Copie a URL que termina em `/exec`.
+5. Em `js/config.js › CLIENTES`, acrescente `codigo: 'URL'` e publique.
+   O link do cliente passa a ser **https://dnpmanutencao.github.io/pdv-lanchonete/?c=codigo** (fica salvo no aparelho).
+   Sem publicar, também funciona com `?api=URL`.
+6. Entre como **suporte**, troque a senha e configure em **Configurações**:
+   - Empresa, pagamentos e regras do fiado.
+   - **Usuários:** crie o administrador do cliente e os funcionários. O sistema mostra a senha temporária, que você pode copiar.
+   - **Meu PIN.**
 
-   Mesmo com "Qualquer pessoa", só entra quem tiver login Google válido e estiver cadastrado. Essa opção apenas permite que o navegador alcance o servidor.
-5. Copie a **URL do app da Web** (termina em `/exec`). Ela é colada na tela de login do app, uma vez por aparelho, ou fica fixa em `js/config.js › BACKEND_URL`.
-6. Entre no app com a conta do dono e vá em **Configurações**:
-   - **Empresa:** dados, PIX, logotipo e cor.
-   - **Pagamentos:** formas e taxas.
-   - **Regras do fiado:** prazo, limite, alertas e tempo de sessão.
-   - **Usuários:** cadastre cada funcionário pelo e-mail Google.
-   - **Meu PIN:** o PIN de autorização do administrador.
-7. No Google Cloud › Google Auth Platform › **Público-alvo › Usuários de teste**, adicione os e-mails dos funcionários (necessário enquanto o app estiver "em teste").
-
-> **Atualizar o servidor:** cole o novo `Code.gs` e use **Implantar › Gerenciar implantações › Editar › Nova versão**. Assim a URL não muda. As atualizações só **acrescentam** colunas e nunca apagam histórico.
+- **Esqueceu a senha do suporte?** No editor do script, execute `redefinirSenhaSuporte` e veja a nova senha no registro.
+- **Atualizar o servidor:** cole o novo `Code.gs` e use **Implantar › Gerenciar implantações › Editar › Nova versão**. A URL não muda.
 
 ## Perfis
 
@@ -81,12 +77,12 @@ GitHub Pages ── HTTPS ──► Apps Script (executa como o DONO)
 | 6 | Lista com nome, telefone, saldo, última compra, último pagamento e situação; ordenação por maior dívida, tempo sem pagar e nome | ✅ |
 | 7 | Limite por cliente ou sem limite; alerta de proximidade (%) e de ultrapassagem; vencimento configurável; dias em aberto; filtro de contas antigas | ✅ |
 | 7 | Exceções só com autorização administrativa (PIN), registrada | ✅ (testado) |
-| 8 | Login individual (Google); perfis funcionário/administrador; operações sensíveis restritas no servidor | ✅ (testado) |
+| 8 | Login individual por usuário e senha; perfis funcionário/administrador; operações sensíveis restritas no servidor | ✅ (testado) |
 | 8 | Auditoria: quem, quando, o quê, valor anterior/novo (antes/depois) e motivo | ✅ |
 | 9 | Relatórios por dia, semana, mês e período: pendentes, fiados, pagamentos, maiores saldos, vencidas, sem movimentação | ✅ |
 | 9 | Filtro por cliente e funcionário; relatório por responsável | ✅ |
 | 9 | Exportação em PDF e Excel; exportação completa dos dados | ✅ |
-| 10 | Login Google, sem senhas guardadas no sistema; PIN guardado com hash e salt; HTTPS; sessão expira por inatividade | ✅ |
+| 10 | Usuário e senha com hash e sal, bloqueio por tentativas, troca obrigatória; PIN com hash; HTTPS; sessão expira por inatividade | ✅ |
 | 10 | Registro de acessos (inclusive negados) e operações | ✅ |
 | 10 | Backup automático diário em pasta separada (30 cópias), teste semanal automático de restauração, restauração pelo app com backup de segurança antes | ✅ |
 | 10 | LGPD: CPF opcional, acesso restrito, anonimização de cliente sem saldo (mantém o financeiro) | ✅ |
@@ -108,11 +104,11 @@ Consultas mostram os dados carregados na última conexão.
 
 ### Respostas da seção 13
 
-- **Exclusividade e titularidade:** a instalação é exclusiva do estabelecimento. A planilha, os backups e os comprovantes ficam **no Google Drive do dono**, que é o titular dos dados.
-- **Armazenamento e segurança:** infraestrutura Google (Planilhas/Drive/Apps Script), HTTPS, login Google, permissões aplicadas no servidor, auditoria, sessão com expiração.
+- **Exclusividade e titularidade:** cada estabelecimento tem servidor e planilha exclusivos. O estabelecimento é o **titular** dos dados. O fornecedor hospeda e opera os dados (operador, pela LGPD), o que deve constar em contrato.
+- **Armazenamento e segurança:** infraestrutura Google (Planilhas/Drive/Apps Script) na conta do fornecedor, HTTPS, senhas com hash, permissões aplicadas no servidor, auditoria, sessão com expiração.
 - **Custos:** sem mensalidade de hospedagem ou licença. Usa as cotas gratuitas do Google, suficientes para um estabelecimento. Suporte e manutenção, se houver, são combinados à parte.
 - **Backups:** automáticos e diários (feitos pelo próprio Google Apps Script), com teste semanal. A recuperação pelo app leva minutos.
-- **Fim do contrato:** os dados já estão com o estabelecimento (planilha própria). Também há exportação completa em Excel a qualquer momento.
+- **Fim do contrato:** exportação completa em Excel a qualquer momento pelo próprio cliente. A planilha original também pode ser transferida para a conta Google dele.
 
 ## Testes
 

@@ -7,11 +7,14 @@ window.APP_CONFIG = {
   APP_NAME: 'PDV + Fiados',
   VERSION: '2.0.0',
 
-  /* Client ID OAuth (Google Cloud › Google Auth Platform › Clientes). */
-  GOOGLE_CLIENT_ID: '292400696874-1skdmsr1a6cup6eabvt26ms0v72robi6.apps.googleusercontent.com',
+  /* Clientes (um servidor Apps Script por estabelecimento, na conta do suporte).
+   * Link do cliente: https://…/pdv-lanchonete/?c=CODIGO  (fica salvo no aparelho).
+   * Também aceita ?api=URL_DO_SERVIDOR. */
+  CLIENTES: {
+    // vaiumcafe: 'https://script.google.com/macros/s/XXXX/exec'
+  },
 
-  /* URL do servidor Apps Script (Implantar › App da Web, termina em /exec).
-   * Se ficar vazio, o app pede na tela de login e guarda no aparelho. */
+  /* Servidor fixo (opcional). Vazio = usa ?c= / ?api= ou pede na tela de login. */
   BACKEND_URL: '',
 
   /* Unidades: tudo é convertido para uma base (g, ml, un). */

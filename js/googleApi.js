@@ -1,5 +1,5 @@
 /* =========================================================================
- * googleApi.js — Login Google (ID token), cliente do servidor Apps Script,
+ * googleApi.js — Sessão (usuário e senha), cliente do servidor Apps Script,
  * fila de operações sem internet (anti-duplicidade) e Store em memória.
  * ========================================================================= */
 
@@ -33,34 +33,17 @@ const Auth = (() => {
   const sessaoMinutos = () => (sessao && sessao.sessaoMinutos) || 30;
   function setUser(u) { if (sessao) { sessao.user = Object.assign({}, sessao.user, u); save(sessao); } }
 
-  function waitGis() {
-    return new Promise((resolve, reject) => {
-      const ok = () => window.google && google.accounts && google.accounts.id;
-      if (ok()) return resolve();
-      let n = 0;
-      const t = setInterval(() => {
-        if (ok()) { clearInterval(t); resolve(); }
-        else if (++n > 150) { clearInterval(t); reject(new Error('Não foi possível carregar o login do Google. Verifique a internet.')); }
-      }, 100);
-    });
-  }
+    /* ?c=codigo ou ?api=url definem o servidor deste aparelho */
+  try {
+    const q = new URLSearchParams(location.search);
+    const c = (q.get('c') || '').toLowerCase();
+    const api = q.get('api') || '';
+    if (c && C.CLIENTES && C.CLIENTES[c]) setBackend(C.CLIENTES[c]);
+    else if (/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(api)) setBackend(api);
+    if (c || api) history.replaceState(null, '', location.pathname + location.hash);
+  } catch (e) { /* ignora */ }
 
-  async function renderButton(el, onCredential) {
-    await waitGis();
-    google.accounts.id.initialize({
-      client_id: C.GOOGLE_CLIENT_ID,
-      callback: (r) => onCredential(r.credential),
-      auto_select: false,
-      cancel_on_tap_outside: true,
-      itp_support: true
-    });
-    el.innerHTML = '';
-    google.accounts.id.renderButton(el, { theme: 'outline', size: 'large', shape: 'pill', text: 'signin_with', logo_alignment: 'left', locale: 'pt-BR', width: Math.min(360, el.clientWidth || 320) });
-  }
-
-  function googleSignOut() { try { google.accounts.id.disableAutoSelect(); } catch (e) { /* ignora */ } }
-
-  return { backendUrl, backendFixed, setBackend, clearBackend, restore, save, clear, token, user, setUser, sessaoMinutos, renderButton, googleSignOut };
+  return { backendUrl, backendFixed, setBackend, clearBackend, restore, save, clear, token, user, setUser, sessaoMinutos };
 })();
 
 /* ------------------------------ Store ------------------------------ */
@@ -146,7 +129,7 @@ const Activity = (() => {
 const Api = (() => {
   const OUTBOX = 'pdv_outbox_v2';
   const QUEUEABLE = ['registrarVenda', 'registrarPagamento'];
-  const handlers = { sessionLost: () => {}, outbox: () => {}, net: () => {}, outboxDone: () => {} };
+  const handlers = { sessionLost: () => {}, outbox: () => {}, net: () => {}, outboxDone: () => {}, trocarSenha: () => {} };
   let online = navigator.onLine;
   let flushing = false;
 
@@ -184,6 +167,7 @@ const Api = (() => {
     if (j.config) Store.setConfig(j.config);
     if (j.fichas) Store.setFichas(j.fichas.produtoId, j.fichas.linhas);
     if (j.data) Store.load(j.data);
+    if (j.user) Auth.setUser(j.user);
   }
 
   /** opts: { idem, tries, queue, descricao, silent } */
@@ -197,6 +181,7 @@ const Api = (() => {
         if (!j.ok) {
           const err = new ApiError(j.erro || 'Erro no servidor.', j.codigo, j.extra);
           if (err.codigo === 'SESSAO') handlers.sessionLost(err.message);
+          if (err.codigo === 'TROCAR_SENHA') handlers.trocarSenha();
           throw err;
         }
         apply(j);
@@ -217,8 +202,8 @@ const Api = (() => {
     throw last;
   }
 
-  async function login(idToken) {
-    const j = await post({ action: 'login', payload: { idToken } });
+  async function login(usuario, senha) {
+    const j = await post({ action: 'login', payload: { usuario, senha } });
     if (!j.ok) throw new ApiError(j.erro || 'Falha no login.', j.codigo, j.extra);
     return j;
   }
