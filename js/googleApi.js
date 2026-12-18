@@ -70,18 +70,42 @@ const Store = (() => {
       const k = keyOf(t);
       patch[t].forEach((row) => {
         const i = data[t].findIndex((r) => String(r[k]) === String(row[k]));
-        if (i >= 0) data[t][i] = Object.assign({}, data[t][i], row);
+        if (i >= 0) { const n = Object.assign({}, data[t][i], row); if (!('_pend' in row)) delete n._pend; data[t][i] = n; }
         else data[t].push(row);
       });
     });
     emit();
   }
+  function remove(t, ids) {
+    if (!data[t] || !ids || !ids.length) return;
+    const k = keyOf(t);
+    const set = new Set(ids.map(String));
+    data[t] = data[t].filter((r) => !(set.has(String(r[k])) && r._pend));
+    emit();
+  }
+  /* cópia local dos dados para abrir o app instantaneamente */
+  const cacheKey = () => 'pdv_data_' + String(Auth.backendUrl()).slice(-24);
+  let saveTimer = null;
+  function persist() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      try {
+        const s = JSON.stringify({ config, info, ...Object.fromEntries(TABLES.map((t) => [t, data[t]])) });
+        if (s.length < 4500000) localStorage.setItem(cacheKey(), s);
+      } catch (e) { /* cota cheia: ignora */ }
+    }, 600);
+  }
+  function loadCache() {
+    try { const s = localStorage.getItem(cacheKey()); if (s) { load(JSON.parse(s)); return true; } } catch (e) { /* ignora */ }
+    return false;
+  }
+  function clearCache() { try { localStorage.removeItem(cacheKey()); } catch (e) { /* ignora */ } }
   function setFichas(produtoId, linhas) {
     data.Fichas = data.Fichas.filter((f) => String(f.produtoId) !== String(produtoId)).concat(linhas || []);
     emit();
   }
   function setConfig(c) { if (c) { config = c; emit(); } }
-  function emit() { listeners.forEach((fn) => { try { fn(); } catch (e) { console.error(e); } }); }
+  function emit() { persist(); listeners.forEach((fn) => { try { fn(); } catch (e) { console.error(e); } }); }
   function on(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 
   function formas() { try { return JSON.parse(config.formas || '[]'); } catch (e) { return []; } }
@@ -93,7 +117,7 @@ const Store = (() => {
   }
 
   return {
-    data, TABLES, load, merge, setFichas, setConfig, on, formas, formasAtivas, forma, usuarioNome,
+    data, TABLES, load, merge, remove, loadCache, clearCache, setFichas, setConfig, on, formas, formasAtivas, forma, usuarioNome,
     get config() { return config; },
     get info() { return info; },
     isAdmin: () => !!(Auth.user() && Auth.user().perfil === 'admin')
@@ -234,12 +258,17 @@ const Api = (() => {
           handlers.outboxDone(op, null, e);
         }
       }
-    } finally { flushing = false; }
+    } finally {
+      flushing = false;
+      if (outbox().some((o) => !o.erro) && Api.online) setTimeout(flush, 300);
+    }
   }
 
   window.addEventListener('online', () => { setNet(true); flush(); });
   window.addEventListener('offline', () => setNet(false));
   setInterval(() => { if (outbox().some((o) => !o.erro)) flush(); }, window.APP_CONFIG.OUTBOX_RETRY_MS);
 
-  return { call, login, on, outbox, discard, flush, get online() { return online; } };
+  function warm() { const u = Auth.backendUrl(); if (u) fetch(u, { method: 'GET' }).catch(() => {}); }
+
+  return { call, login, on, outbox, discard, flush, enqueue, warm, get online() { return online; } };
 })();

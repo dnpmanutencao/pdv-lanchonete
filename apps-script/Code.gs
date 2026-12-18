@@ -22,7 +22,7 @@
  * =============================================================================
  */
 
-const VERSION = '2.1.0';
+const VERSION = '2.2.0';
 const SUPORTE = 'suporte';
 const TZ = 'America/Sao_Paulo';
 const BACKUP_FOLDER = 'PDV - Backups (não apagar)';
@@ -618,7 +618,8 @@ const ACTIONS = {
       if (!entrada.length) throw E('Adicione pelo menos um item.');
       if (entrada.length > 200) throw E('Itens demais em uma venda.');
       const data = now();
-      const id = uid('V');
+      const cid = str(p.id, 50);
+      const id = /^V[A-Z0-9]{6,40}$/.test(cid) && !DB.findFast('Vendas', 'id', cid) ? cid : uid('V');
       const itens = [];
       const baixa = { p: {}, i: {} };
       entrada.forEach((it, idx) => {
@@ -732,7 +733,8 @@ const ACTIONS = {
         throw E('Já existe um pagamento de ' + brl(valor) + ' deste cliente às ' + String(dup.data).slice(11, 16) + ' (por ' + dup.operador + '). É outro pagamento?', 'CONFIRMAR',
           { tipo: 'duplicado', motivos: ['Pagamento igual registrado há poucos minutos.'] });
       }
-      const id = uid('P');
+      const cid = str(p.id, 50);
+      const id = /^P[A-Z0-9]{6,40}$/.test(cid) && !DB.findFast('Pagamentos', 'id', cid) ? cid : uid('P');
       const comprovante = salvarArquivo(p.comprovante, 'comprovante-' + id + '-' + norm(c.nome).replace(/[^a-z0-9]+/g, '-').slice(0, 30));
       const pg = {
         id, data: now(), clienteId: c.id, valor, forma: fp.id, taxa: r2(valor * num(fp.taxa) / 100), obs: str(p.obs, 200),

@@ -72,6 +72,7 @@ r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:cafe.
 r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:cafe.id,quantidade:6}],autorizacao:{pin:'4821'}},fun,'K2'); const v2=r.venda; check('PIN correto autoriza e registra quem autorizou', r.ok && v2.autorizadoPor==='suporte', r);
 r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:pao.id,quantidade:5}]},adm,'K4'); check('estoque insuficiente pede confirmação', !r.ok && r.codigo==='CONFIRMAR' && r.extra.tipo==='estoque', r);
 r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{avulso:true,descricao:'Bolo',preco:7,quantidade:1}]},fun,'K5'); check('avulso exige justificativa', !r.ok, r);
+r=call('registrarPagamento',{id:'PCLIENTE123456',clienteId:joao.id,valor:20,forma:'pix'},fun,'P1'); check('usa o id gerado no aparelho', r.ok && r.pagamento.id==='PCLIENTE123456', r);
 r=call('registrarPagamento',{clienteId:joao.id,valor:20,forma:'pix'},fun,'P1'); check('pagamento parcial', r.ok && r.saldo===38 && r.pagamento.operador==='ana', r);
 r=call('registrarPagamento',{clienteId:joao.id,valor:20,forma:'pix'},fun,'P2'); check('pagamento igual em seguida pede confirmação', !r.ok && r.codigo==='CONFIRMAR' && r.extra.tipo==='duplicado', r);
 r=call('registrarPagamento',{clienteId:joao.id,valor:20,forma:'pix'},fun,'P1'); check('reenvio da mesma operação não duplica', r.ok && ctx.DB.rows('Pagamentos').length===1, r);

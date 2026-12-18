@@ -251,6 +251,16 @@ const Pdv = {
       itens: this.cart.map((i) => (i.avulso ? { avulso: true, descricao: i.nome, preco: i.preco, quantidade: i.quantidade, justificativa: i.justificativa } : { produtoId: i.produtoId, nome: i.nome, quantidade: i.quantidade }))
     };
     const desc = `${formaId === 'fiado' ? 'Fiado' : 'Venda'} ${U.money(total)}${c ? ' — ' + c.nome : ''}`;
+    payload.id = U.uid('V');
+    const local = this.montarLocal(payload, c);
+    if (local) {
+      Ops.otimista('registrarVenda', payload, { Vendas: [local.venda], Itens: local.itens, Produtos: local.prods, Insumos: local.ins }, desc);
+      this.limpar();
+      this.render(this.view);
+      U.$('#page-sub').textContent = 'Toque nos produtos para adicionar';
+      this.posVenda(local.venda, local.itens);
+      return;
+    }
     const j = await Ops.run('registrarVenda', payload, { loading: 'Gravando…', queue: true, descricao: desc });
     if (!j) return;
     const snapshot = this.cart.slice();
@@ -263,6 +273,56 @@ const Pdv = {
       return;
     }
     this.posVenda(j.venda, Fiados.itens(j.venda.id));
+  },
+
+  /** Monta a venda no aparelho. Retorna null se houver exceção (limite, bloqueio, vencido, estoque): aí grava aguardando o servidor. */
+  montarLocal(payload, c) {
+    const cfg = Store.config;
+    const data = U.localIso();
+    const itens = [];
+    const baixa = { p: {}, i: {} };
+    for (let idx = 0; idx < payload.itens.length; idx++) {
+      const it = payload.itens[idx];
+      const iid = `${payload.id}-${idx + 1}`;
+      if (it.avulso) { itens.push({ id: iid, vendaId: payload.id, data, produtoId: '', nome: it.descricao, quantidade: it.quantidade, unidade: 'un', preco: it.preco, total: U.r2(it.preco * it.quantidade), cmv: 0, avulso: 'true', justificativa: it.justificativa }); continue; }
+      const p = Store.data.Produtos.find((x) => x.id === it.produtoId);
+      if (!p || !U.isTrue(p.ativo)) return null;
+      if (p.tipo === 'fabricado') {
+        if (!Store.isAdmin()) { /* funcionário não tem fichas: estoque de insumos é conferido no servidor */ }
+        else {
+          for (const f of Estoque.ficha(p.id)) {
+            const i = Estoque.insumo(f.insumoId);
+            if (!i) continue;
+            baixa.i[i.id] = (baixa.i[i.id] || 0) + Estoque.convert(f.quantidade, f.unidade, i.unidade) * it.quantidade;
+          }
+        }
+      } else baixa.p[p.id] = (baixa.p[p.id] || 0) + U.num(it.quantidade);
+      itens.push({ id: iid, vendaId: payload.id, data, produtoId: p.id, nome: p.nome, quantidade: it.quantidade, unidade: p.unidade || 'un', preco: U.num(p.preco), total: U.r2(U.num(p.preco) * it.quantidade), cmv: U.r2((Store.isAdmin() ? Estoque.custoUnitario(p) : 0) * it.quantidade), avulso: '', justificativa: '' });
+    }
+    const prods = []; const ins = [];
+    for (const [id, q] of Object.entries(baixa.p)) { const p = Store.data.Produtos.find((x) => x.id === id); if (U.num(p.estoque) < q - 1e-9) return null; prods.push({ ...p, estoque: U.round(U.num(p.estoque) - q, 4) }); }
+    for (const [id, q] of Object.entries(baixa.i)) { const i = Estoque.insumo(id); if (U.num(i.estoque) < q - 1e-9) return null; ins.push({ ...i, estoque: U.round(U.num(i.estoque) - q, 4) }); }
+    const subtotal = U.r2(itens.reduce((s, i) => s + i.total, 0));
+    const total = U.r2(subtotal - payload.desconto);
+    let vencimento = '';
+    if (payload.forma === 'fiado') {
+      const r = Fiados.resumo(c);
+      if (U.isTrue(c.bloqueado) || !U.isTrue(c.ativo)) return null;
+      if (r.limite !== null && r.saldo + total > r.limite + 0.004) return null;
+      if (r.vencido > 0 && U.isTrue(cfg.bloquearVencidos)) return null;
+      const prazo = String(c.prazoDias ?? '') !== '' ? c.prazoDias : cfg.prazoPadrao;
+      vencimento = String(prazo ?? '') === '' ? '' : U.addDays(data, Math.max(0, Math.round(U.num(prazo))));
+    }
+    const f = Store.forma(payload.forma);
+    const pg = payload.pagamento || {};
+    const taxa = payload.forma === 'fiado' ? 0 : U.r2(total * U.num(f.taxa) / 100);
+    const recebido = payload.forma === 'fiado' ? 0 : (f.tipo === 'dinheiro' ? U.r2(U.num(pg.recebido) || total) : total);
+    const venda = {
+      id: payload.id, data, clienteId: payload.clienteId || '', forma: payload.forma, subtotal, desconto: payload.desconto, total, taxa, liquido: U.r2(total - taxa),
+      cmv: U.r2(itens.reduce((s, i) => s + U.num(i.cmv), 0)), recebido, troco: f.tipo === 'dinheiro' ? U.r2(recebido - total) : 0, vencimento,
+      transacao: pg.transacao || '', obs: payload.obs || '', operador: (Auth.user() || {}).email, status: 'ATIVA', autorizadoPor: ''
+    };
+    return { venda, itens, prods, ins };
   },
 
   async posVenda(venda, itens) {

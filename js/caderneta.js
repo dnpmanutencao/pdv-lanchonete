@@ -292,7 +292,7 @@ const Fiados = {
         const canc = o.status === 'CANCELADA';
         const its = this.itens(o.id);
         return `<div class="tl-item"><div class="tl-ico ${canc ? 'void' : 'debit'}">${UI.icon('book', 'sm')}</div>
-          <div class="tl-main"><div class="b">Compra no fiado ${canc ? UI.badge('cancelada', 'danger') : ''} ${o.autorizadoPor ? UI.badge('exceção autorizada', 'warning') : ''}</div>
+          <div class="tl-main"><div class="b">Compra no fiado ${o._pend ? UI.badge('enviando…', 'warning') : ''}${canc ? UI.badge('cancelada', 'danger') : ''} ${o.autorizadoPor ? UI.badge('exceção autorizada', 'warning') : ''}</div>
             <div class="items ${canc ? 'strike' : ''}">${its.map((i) => `${U.qty(i.quantidade)} × ${U.esc(i.nome)} <span class="muted">(${U.money(i.preco)})</span>${i.avulso ? ` <span class="badge">avulso: ${U.esc(i.justificativa)}</span>` : ''}`).join(' · ')}${U.num(o.desconto) ? ` · desconto ${U.money(o.desconto)}` : ''}</div>
             <div class="meta">${U.fmtDateTime(o.data)} · por ${U.esc(Store.usuarioNome(o.operador))}${o.vencimento ? ' · vence ' + U.fmtDate(o.vencimento) : ''}${o.obs ? ' · ' + U.esc(o.obs) : ''}</div>
             ${canc ? `<div class="meta neg">Cancelada em ${U.fmtDateTime(o.canceladoEm)} por ${U.esc(Store.usuarioNome(o.canceladoPor))}${o.autorizadoPor && o.autorizadoPor !== o.canceladoPor ? ' (autorizado por ' + U.esc(Store.usuarioNome(o.autorizadoPor)) + ')' : ''}: ${U.esc(o.motivoCancelamento)}</div>` : ''}
@@ -301,7 +301,7 @@ const Fiados = {
       }
       const est = o.status === 'ESTORNADO';
       return `<div class="tl-item"><div class="tl-ico ${est ? 'void' : 'credit'}">${UI.icon('wallet', 'sm')}</div>
-        <div class="tl-main"><div class="b">Pagamento — ${U.esc(Store.forma(o.forma).nome)} ${est ? UI.badge('estornado', 'danger') : ''}</div>
+        <div class="tl-main"><div class="b">Pagamento — ${U.esc(Store.forma(o.forma).nome)} ${o._pend ? UI.badge('enviando…', 'warning') : ''}${est ? UI.badge('estornado', 'danger') : ''}</div>
           <div class="meta">${U.fmtDateTime(o.data)} · recebido por ${U.esc(Store.usuarioNome(o.operador))}${o.obs ? ' · ' + U.esc(o.obs) : ''}${o.comprovante ? ` · <a href="${U.esc(o.comprovante)}" target="_blank" rel="noopener">comprovante</a>` : ''}</div>
           ${est ? `<div class="meta neg">Estornado em ${U.fmtDateTime(o.estornadoEm)} por ${U.esc(Store.usuarioNome(o.estornadoPor))}${o.autorizadoPor && o.autorizadoPor !== o.estornadoPor ? ' (autorizado por ' + U.esc(Store.usuarioNome(o.autorizadoPor)) + ')' : ''}: ${U.esc(o.motivoEstorno)}</div>` : ''}
           <div class="row mt-s"><button class="btn btn-sm btn-ghost" data-cupp="${U.esc(o.id)}">${UI.icon('receipt', 'sm')}Recibo</button>${est ? '' : `<button class="btn btn-sm btn-ghost" data-estp="${U.esc(o.id)}">${UI.icon('undo', 'sm')}Estornar</button>`}</div></div>
@@ -409,8 +409,23 @@ const Fiados = {
         } else comprovante = { mime: f.type, base64: await U.fileToBase64(f) };
       } catch (e) { UI.toast(e.message, 'err'); return null; }
     }
-    const j = await Ops.run('registrarPagamento', { clienteId: c.id, valor, forma: r.data.forma, obs: r.data.obs, comprovante },
-      { loading: 'Registrando pagamento…', queue: !comprovante, descricao: `Pagamento ${U.money(valor)} — ${c.nome}` });
+    const payload = { id: U.uid('P'), clienteId: c.id, valor, forma: r.data.forma, obs: r.data.obs, comprovante };
+    const desc = `Pagamento ${U.money(valor)} — ${c.nome}`;
+    const jan = U.num(Store.config.janelaDuplicidadeMin) * 60000;
+    const dup = Fiados.pagamentos(c.id).find((x) => x.status !== 'ESTORNADO' && U.r2(x.valor) === valor && Date.now() - new Date(x.data).getTime() < jan);
+    if (dup) {
+      if (!(await UI.confirm(`Já existe um pagamento de ${U.money(valor)} deste cliente às ${String(dup.data).slice(11, 16)} (por ${Store.usuarioNome(dup.operador)}). É outro pagamento?`, 'Sim, é outro pagamento'))) return null;
+      payload.confirmarDuplicado = true;
+    }
+    if (!comprovante) {
+      const f = Store.forma(payload.forma);
+      const pg = { id: payload.id, data: U.localIso(), clienteId: c.id, valor, forma: payload.forma, taxa: U.r2(valor * U.num(f.taxa) / 100), obs: payload.obs || '', comprovante: '', operador: (Auth.user() || {}).email, status: 'ATIVO' };
+      Ops.otimista('registrarPagamento', payload, { Pagamentos: [pg] }, desc);
+      await this.posPagamento(pg, c);
+      if (this.view && App.current === 'fiados') this.render(this.view);
+      return { otimista: true };
+    }
+    const j = await Ops.run('registrarPagamento', payload, { loading: 'Registrando pagamento…', descricao: desc });
     if (!j || j.queued) return j;
     await this.posPagamento(j.pagamento, c);
     if (this.view && App.current === 'fiados') this.render(this.view);

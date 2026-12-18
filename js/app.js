@@ -322,6 +322,22 @@ const Ops = {
     return null;
   },
 
+  /** Grava na hora no aparelho e envia em segundo plano (mesma chave = sem duplicar). */
+  otimista(action, payload, patch, descricao) {
+    const idem = U.uid('K');
+    const marcado = {};
+    const rb = {};
+    Object.keys(patch).forEach((t) => {
+      marcado[t] = patch[t].map((r) => ({ ...r, _pend: true }));
+      if (['Vendas', 'Itens', 'Pagamentos'].includes(t)) rb[t] = patch[t].map((r) => r.id);
+    });
+    Store.merge(marcado);
+    Api.enqueue({ action, payload, idem, criadoEm: Date.now(), descricao, erro: '', rb });
+    App.updateStatus();
+    setTimeout(() => Api.flush().then(() => App.updateStatus()), 0);
+    return { otimista: true, idem };
+  },
+
   async confirmar(e) {
     const ex = e.extra || {};
     let body = `<div class="alert alert-warning">${UI.icon('alert')}<span class="pre">${U.esc(e.message)}</span></div>`;
@@ -551,6 +567,7 @@ const App = {
   lock(msg) {
     Activity.stop();
     Auth.clear();
+    Store.clearCache();
     U.$('#modal-root').innerHTML = '';
     UI.loading(false);
     this.showLogin(msg);
@@ -1307,10 +1324,14 @@ function boot() {
   Api.on('outbox', () => App.updateStatus());
   Api.on('net', () => App.updateStatus());
   Api.on('outboxDone', (op, j, err) => {
-    if (j) UI.toast(`${op.descricao}: gravado no servidor.`);
-    else if (err) UI.toast(`${op.descricao}: não gravado — ${err.message}`, 'err');
+    if (err) {
+      if (op.rb) Object.entries(op.rb).forEach(([t, ids]) => Store.remove(t, ids));
+      UI.toast(`${op.descricao}: NÃO foi gravado — ${err.message}. Veja em Pendências.`, 'err');
+      Api.call('bootstrap', {}, { tries: 1 }).then(() => App.refresh()).catch(() => {});
+    } else if (op.rb) Object.entries(op.rb).forEach(([t, ids]) => Store.remove(t, ids)); // remove cópias locais que o servidor substituiu
+    else UI.toast(`${op.descricao}: gravado no servidor.`);
     App.updateStatus();
-    App.refresh();
+    if (err || !op.rb) App.refresh();
   });
 
   U.$('#backend-save').addEventListener('click', () => {
@@ -1337,7 +1358,18 @@ function boot() {
   window.addEventListener('afterprint', () => { U.$('#print-area').innerHTML = ''; });
   Store.on(U.debounce(() => { if (!U.$('#app').hidden) App.renderNav(); }, 100));
 
-  if (Auth.restore() && Auth.backendUrl()) {
+  Api.warm();
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    const tinha = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (tinha) UI.toast('Sistema atualizado. Feche e abra de novo para usar a versão nova.'); });
+  }
+  if (Auth.restore() && Auth.backendUrl() && Store.loadCache()) {
+    App.start();
+    Api.call('bootstrap', {}, { tries: 2 })
+      .then((j) => { Auth.setUser(j.user); App.applyBrand(); App.refresh(); })
+      .catch((e) => { if (e.codigo === 'REDE') UI.toast('Sem conexão: mostrando os últimos dados salvos no aparelho.', 'warn'); });
+  } else if (Auth.restore() && Auth.backendUrl()) {
     UI.loading('Carregando…');
     Api.call('bootstrap', {}, { tries: 2 })
       .then((j) => { Auth.setUser(j.user); App.start(); })
