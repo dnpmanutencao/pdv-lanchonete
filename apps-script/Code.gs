@@ -744,7 +744,7 @@ const ACTIONS = {
       if (!entrada.length) throw E('Adicione pelo menos um item.');
       if (entrada.length > 200) throw E('Itens demais em uma venda.');
       const data = now();
-      const controla = isTrue(cfgAll().controlarEstoque);
+      const controla = false; // sem controle de estoque
       const cid = str(p.id, 50);
       const id = /^V[A-Z0-9]{6,40}$/.test(cid) && !DB.findFast('Vendas', 'id', cid) ? cid : uid('V');
       const itens = [];

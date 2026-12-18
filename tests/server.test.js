@@ -68,7 +68,8 @@ ctx.DB._c={}; ctx.DB._h={}; const its=ctx.DB.rows('Itens').filter(i=>i.vendaId==
 check('venda antiga mantém preço original', its.find(i=>i.produtoId===cafe.id).preco===5, its);
 r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:cafe.id,quantidade:6}]},adm,'K3'); const v2=r.venda; check('limite ultrapassado é só alerta (venda concluída)', r.ok && v2.total===36, r);
 r=call('definirPin',{pin:'4821'},adm); check('admin define PIN', r.ok, r);
-r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:pao.id,quantidade:5}]},adm,'K4'); check('estoque insuficiente pede confirmação', !r.ok && r.codigo==='CONFIRMAR' && r.extra.tipo==='estoque', r);
+r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:pao.id,quantidade:5}]},adm,'K4'); check('sem controle de estoque: vende sem checar quantidade', r.ok && r.patch.Produtos.length===0, r);
+r=call('cancelarVenda',{id:r.venda.id,motivo:'teste sem estoque'},adm);
 r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{avulso:true,descricao:'Bolo',preco:7,quantidade:1}]},fun,'K5'); check('avulso exige justificativa', !r.ok, r);
 r=call('registrarPagamento',{id:'PCLIENTE123456',clienteId:joao.id,valor:20,forma:'pix'},fun,'P1'); check('usa o id gerado no aparelho', r.ok && r.pagamento.id==='PCLIENTE123456', r);
 r=call('registrarPagamento',{clienteId:joao.id,valor:20,forma:'pix'},fun,'P1'); check('pagamento parcial', r.ok && r.saldo===38 && r.pagamento.operador==='ana', r);

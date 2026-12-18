@@ -19,7 +19,6 @@ const Relatorios = {
     caixa: ['card', 'Caixa'],
     dre: ['trend', 'DRE'],
     abc: ['chart', 'Mais vendidos (ABC)'],
-    estoque: ['package', 'Estoque baixo'],
     despesas: ['receipt', 'Despesas']
   },
   usaPeriodo: ['fiados', 'pagamentos', 'funcionarios', 'caixa', 'dre', 'abc', 'despesas'],
@@ -225,10 +224,11 @@ const Relatorios = {
   r_dre() {
     const d = this.calcDre();
     const p = (v) => (d.rb ? U.pct(v / d.rb * 100) : '—');
-    const linhas = [['Receita Bruta de Vendas', d.rb, 'b'], ['(−) Taxas de pagamento', -d.tx, 'neg'], ['(=) Receita Líquida', d.rl, 'sub'], ['(−) CMV — custo da mercadoria vendida', -d.cmv, 'neg'], ['(=) Lucro Bruto', d.lb, 'sub'], ['(−) Despesas operacionais', -d.dp, 'neg'], ['(=) Resultado Líquido', d.res, 'total']];
+    const linhas = [['Receita Bruta de Vendas', d.rb, 'b'], ['(−) Taxas de pagamento', -d.tx, 'neg'], ['(=) Receita Líquida', d.rl, 'sub'], ['(−) Despesas operacionais', -d.dp, 'neg'], ['(=) Resultado Líquido', U.r2(d.rl - d.dp), 'total']];
+    d.res = U.r2(d.rl - d.dp);
     return {
       title: 'DRE — Demonstração do Resultado',
-      kpis: [['cart', 'Vendas', String(d.qtd), `ticket médio ${U.money(d.qtd ? d.rb / d.qtd : 0)}`], ['trend', 'Margem bruta', p(d.lb), ''], ['wallet', 'Resultado', U.money(d.res), p(d.res), d.res < 0 ? 'red' : 'green']],
+      kpis: [['cart', 'Vendas', String(d.qtd), `ticket médio ${U.money(d.qtd ? d.rb / d.qtd : 0)}`], ['trend', 'Receita líquida', U.money(d.rl), ''], ['wallet', 'Resultado', U.money(d.res), p(d.res), d.res < 0 ? 'red' : 'green']],
       cls: 'dre',
       cols: [{ h: 'Conta', k: 'c' }, { h: 'Valor', k: 'v', f: 'money', r: 1 }, { h: '% da receita', k: 'p', r: 1 }],
       rows: linhas.map(([c, v, cls]) => ({ c, v, p: p(Math.abs(v)), _cls: cls === 'neg' ? '' : cls })),
@@ -334,12 +334,10 @@ const Relatorios = {
     this.xlsx('exportacao_completa_' + U.today(), {
       'Saldos': saldos,
       'Clientes': tab(T.Clientes, ['id', 'nome', 'apelido', 'telefone', 'cpf', 'obs', 'limite', 'prazoDias', 'bloqueado', 'motivoBloqueio', 'ativo', 'criadoEm', 'criadoPor', 'atualizadoEm', 'atualizadoPor']),
-      'Vendas': tab(T.Vendas, ['id', 'data', 'clienteId', 'forma', 'subtotal', 'desconto', 'total', 'taxa', 'liquido', 'cmv', 'recebido', 'troco', 'vencimento', 'transacao', 'obs', 'operador', 'status', 'canceladoEm', 'canceladoPor', 'motivoCancelamento', 'autorizadoPor']),
-      'Itens': tab(T.Itens, ['id', 'vendaId', 'data', 'produtoId', 'nome', 'quantidade', 'unidade', 'preco', 'total', 'cmv', 'avulso', 'justificativa']),
+      'Vendas': tab(T.Vendas, ['id', 'data', 'clienteId', 'forma', 'subtotal', 'desconto', 'total', 'taxa', 'liquido', 'recebido', 'troco', 'vencimento', 'transacao', 'obs', 'operador', 'status', 'canceladoEm', 'canceladoPor', 'motivoCancelamento', 'autorizadoPor']),
+      'Itens': tab(T.Itens, ['id', 'vendaId', 'data', 'produtoId', 'nome', 'quantidade', 'unidade', 'preco', 'total', 'avulso', 'justificativa']),
       'Pagamentos': tab(T.Pagamentos, ['id', 'data', 'clienteId', 'valor', 'forma', 'taxa', 'obs', 'comprovante', 'operador', 'status', 'estornadoEm', 'estornadoPor', 'motivoEstorno', 'autorizadoPor']),
-      'Produtos': tab(T.Produtos, ['id', 'tipo', 'nome', 'categoria', 'unidade', 'preco', 'custo', 'estoque', 'estoqueMin', 'ativo']),
-      'Insumos': tab(T.Insumos, ['id', 'nome', 'unidade', 'custo', 'estoque', 'estoqueMin']),
-      'Fichas': tab(T.Fichas, ['produtoId', 'insumoId', 'quantidade', 'unidade']),
+      'Produtos': tab(T.Produtos, ['id', 'nome', 'preco', 'ativo']),
       'Despesas': tab(T.Despesas, ['id', 'data', 'descricao', 'categoria', 'valor', 'forma', 'operador', 'status', 'canceladoEm', 'canceladoPor', 'motivo']),
       'Usuarios': tab(T.Usuarios, ['email', 'nome', 'perfil', 'ativo', 'ultimoAcesso', 'criadoEm'])
     });

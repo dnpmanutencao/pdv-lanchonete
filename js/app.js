@@ -67,7 +67,7 @@ const U = {
     return String(prazo ?? '') === '' ? '' : U.addDays(data, Math.max(0, Math.round(U.num(prazo))));
   },
   regraVencTxt() { const c = Store.config; return (c.vencimentoRegra || 'diaUtil') === 'diaUtil' ? `${U.num(c.vencimentoDiaUtil) || 5}º dia útil do mês seguinte` : `${c.prazoPadrao || '—'} dias após a compra`; },
-  estoqueAtivo() { return U.isTrue(Store.config.controlarEstoque); },
+  estoqueAtivo() { return false; }, // sistema só de fiados: sem controle de estoque
   fmtPhone(s) {
     const d = U.digits(s).replace(/^55(?=\d{10,11}$)/, '');
     if (d.length === 11) return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
