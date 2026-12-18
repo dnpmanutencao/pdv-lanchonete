@@ -1183,3 +1183,6 @@ const ACTIONS = {
     }
   }
 };
+
+/** Rode uma vez no editor para autorizar o envio pelo WhatsApp (acesso a serviços externos). */
+function autorizarWhatsApp() { UrlFetchApp.fetch('https://graph.facebook.com/', { muteHttpExceptions: true }); Logger.log('Autorizado.'); }
