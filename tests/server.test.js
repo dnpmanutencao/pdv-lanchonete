@@ -92,4 +92,20 @@ r=call('salvarUsuario',{usuario:{email:'suporte',perfil:'funcionario'}},adm); ch
 r=call('salvarConfig',{valores:{formas:JSON.stringify([{id:'dinheiro',nome:'Dinheiro',tipo:'dinheiro',taxa:0},{id:'vr',nome:'Vale-refeição',tipo:'outro',taxa:3.5}])}},adm); check('formas de pagamento configuráveis', r.ok && JSON.parse(r.config.formas)[1].nome==='Vale-refeição', r);
 r=call('salvarCliente',{cliente:{nome:'=HYPERLINK("x")'}},adm); ctx.DB._c={}; ctx.DB._h={}; const raw=ss.getSheetByName('Clientes').data.find(x=>String(x[1]).includes('HYPERLINK')); check('fórmula maliciosa gravada como texto', r.ok && raw && raw[1]==='=HYPERLINK("x")' , raw);
 const du=(d,n)=>vm.runInContext(`diaUtilMesSeguinte('${d}',${n})`,ctx); check('5º dia útil: compra 18/12/2026 vence 08/01/2027 (1º de jan feriado)', du('2026-12-18',5)==='2027-01-08', du('2026-12-18',5)); check('5º dia útil pula Sexta-feira Santa (abr/2026)', du('2026-03-10',5)==='2026-04-08', du('2026-03-10',5));
+/* WhatsApp automático */
+{ const sent=[]; ctx.UrlFetchApp.fetch=(url,o)=>{ sent.push({url,body:o.payload&&JSON.parse(o.payload)}); return {getResponseCode:()=>200,getContentText:()=>'{"messages":[{"id":"x"}]}'}; };
+  let q=call('salvarWhatsApp',{token:'EAAG'+'x'.repeat(40),phoneId:'123',wabaId:'456'},adm); check('salva credenciais WhatsApp', q.ok, q);
+  call('salvarConfig',{valores:{waModo:'api'}},adm);
+  call('salvarCliente',{cliente:{nome:'Zé Whats',telefone:'(15) 99999-1111'}},adm);
+  const ze=ctx.DB.rows('Clientes').find(c=>c.nome==='Zé Whats');
+  q=call('registrarVenda',{forma:'fiado',clienteId:ze.id,confirmarExcecao:true,itens:[{produtoId:cafe.id,quantidade:2}]},adm,'KWA');
+  const m=sent.find(x=>x.url.includes('/123/messages'));
+  check('venda envia comprovante automático', q.ok && q.wa && q.wa.ok && m && m.body.to==='5515999991111' && m.body.template.components[0].parameters.length===6, {q,sent});
+  const n=sent.length; q=call('registrarVenda',{forma:'fiado',clienteId:ze.id,itens:[{produtoId:cafe.id,quantidade:2}]},adm,'KWA');
+  check('reenvio da mesma venda não manda WhatsApp de novo', sent.length===n, sent.length);
+  ctx.UrlFetchApp.fetch=()=>({getResponseCode:()=>400,getContentText:()=>'{"error":{"message":"Payment required"}}'});
+  q=call('registrarVenda',{forma:'fiado',clienteId:ze.id,confirmarExcecao:true,itens:[{produtoId:cafe.id,quantidade:1}]},adm,'KWB');
+  check('falha no WhatsApp não impede a venda', q.ok && q.venda && q.wa && !q.wa.ok && /Payment/.test(q.wa.erro), q);
+  call('salvarConfig',{valores:{waModo:'manual'}},adm);
+}
 console.log(fails? `\n${fails} FALHA(S)` : '\nTODOS OS TESTES PASSARAM');

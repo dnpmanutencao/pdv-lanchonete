@@ -268,6 +268,7 @@ const Fiados = {
         U.$('[data-filtrar]', el).addEventListener('click', () => go(() => this.abrir(c.id, { de: U.$('[data-de]', el).value, ate: U.$('[data-ate]', el).value })));
         U.$$('[data-cancv]', el).forEach((b) => b.addEventListener('click', () => go(async () => { await this.cancelarVenda(b.dataset.cancv); this.abrir(c.id, { de, ate }); })));
         U.$$('[data-estp]', el).forEach((b) => b.addEventListener('click', () => go(async () => { await this.estornar(b.dataset.estp); this.abrir(c.id, { de, ate }); })));
+        U.$$('[data-wav]', el).forEach((b) => b.addEventListener('click', () => { const v = Store.data.Vendas.find((x) => x.id === b.dataset.wav); Pdv.whatsapp(v, this.itens(v.id)); }));
         U.$$('[data-cupv]', el).forEach((b) => b.addEventListener('click', () => { const v = Store.data.Vendas.find((x) => x.id === b.dataset.cupv); Pdv.imprimirCupom(v, this.itens(v.id)); }));
         U.$$('[data-cupp]', el).forEach((b) => b.addEventListener('click', () => { const p = Store.data.Pagamentos.find((x) => x.id === b.dataset.cupp); this.imprimirRecibo(p, c); }));
       }
@@ -296,7 +297,7 @@ const Fiados = {
             <div class="items ${canc ? 'strike' : ''}">${its.map((i) => `${U.qty(i.quantidade)} × ${U.esc(i.nome)} <span class="muted">(${U.money(i.preco)})</span>${i.avulso ? ` <span class="badge">avulso: ${U.esc(i.justificativa)}</span>` : ''}`).join(' · ')}${U.num(o.desconto) ? ` · desconto ${U.money(o.desconto)}` : ''}</div>
             <div class="meta">${U.fmtDateTime(o.data)} · por ${U.esc(Store.usuarioNome(o.operador))}${o.vencimento ? ' · vence ' + U.fmtDate(o.vencimento) : ''}${o.obs ? ' · ' + U.esc(o.obs) : ''}</div>
             ${canc ? `<div class="meta neg">Cancelada em ${U.fmtDateTime(o.canceladoEm)} por ${U.esc(Store.usuarioNome(o.canceladoPor))}${o.autorizadoPor && o.autorizadoPor !== o.canceladoPor ? ' (autorizado por ' + U.esc(Store.usuarioNome(o.autorizadoPor)) + ')' : ''}: ${U.esc(o.motivoCancelamento)}</div>` : ''}
-            <div class="row mt-s"><button class="btn btn-sm btn-ghost" data-cupv="${U.esc(o.id)}">${UI.icon('receipt', 'sm')}Comprovante</button>${canc ? '' : `<button class="btn btn-sm btn-ghost" data-cancv="${U.esc(o.id)}">${UI.icon('undo', 'sm')}Cancelar</button>`}</div></div>
+            <div class="row mt-s"><button class="btn btn-sm btn-ghost" data-cupv="${U.esc(o.id)}">${UI.icon('receipt', 'sm')}Comprovante</button><button class="btn btn-sm btn-ghost" data-wav="${U.esc(o.id)}">${UI.icon('whatsapp', 'sm')}WhatsApp</button>${canc ? '' : `<button class="btn btn-sm btn-ghost" data-cancv="${U.esc(o.id)}">${UI.icon('undo', 'sm')}Cancelar</button>`}</div></div>
           <div class="tl-val ${canc ? 'strike' : ''}">+ ${U.money(o.total)}</div></div>`;
       }
       const est = o.status === 'ESTORNADO';

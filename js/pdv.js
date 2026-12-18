@@ -275,19 +275,25 @@ const Pdv = {
       void snapshot;
       return;
     }
+    if (j.wa && !j.wa.ok) UI.toast(`Comprovante NÃO foi enviado no WhatsApp: ${j.wa.erro}.`, 'err');
     this.autoAcoes(j.venda, Fiados.itens(j.venda.id));
   },
 
   /** Depois de confirmar: envia no WhatsApp do cliente e imprime, sem perguntar. */
+  waModo() { const c = Store.config; return c.waModo || (U.isTrue(c.autoWhatsapp ?? 'true') ? 'manual' : 'off'); },
+
   autoAcoes(venda, itens) {
     const cfg = Store.config;
     const c = venda.clienteId ? Fiados.cliente(venda.clienteId) : null;
-    const querWa = U.isTrue(cfg.autoWhatsapp ?? 'true') && c && U.digits(c.telefone).length >= 10;
+    const temFone = c && U.digits(c.telefone).length >= 10;
+    const modo = this.waModo();
+    const querWa = modo === 'manual' && temFone;
+    const auto = modo === 'api' && temFone;
     const querPr = U.isTrue(cfg.autoImprimir ?? 'true');
     const imprimir = () => Printer.cupom(this.cupomHtml(venda, itens));
     const fiado = venda.forma === 'fiado';
     const troco = !fiado && U.num(venda.troco) > 0 ? ` · troco ${U.money(venda.troco)}` : '';
-    UI.toast(`${fiado ? 'Fiado lançado' : 'Venda concluída'}: ${U.money(venda.total)}${troco}${querWa ? ' · enviando WhatsApp' : ''}${querPr ? ' · imprimindo' : ''}`);
+    UI.toast(`${fiado ? 'Fiado lançado' : 'Venda concluída'}: ${U.money(venda.total)}${troco}${querWa ? ' · abrindo WhatsApp' : auto ? ' · WhatsApp enviado automaticamente' : ''}${querPr ? ' · imprimindo' : ''}`);
     if (querWa) {
       const w = window.open(U.waLink(c.telefone, this.textoWhats(venda, itens)), '_blank');
       if (querPr) {

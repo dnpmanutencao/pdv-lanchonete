@@ -22,7 +22,7 @@
  * =============================================================================
  */
 
-const VERSION = '2.3.0';
+const VERSION = '2.4.0';
 const SUPORTE = 'suporte';
 const TZ = 'America/Sao_Paulo';
 const BACKUP_FOLDER = 'PDV - Backups (não apagar)';
@@ -60,14 +60,14 @@ const DEFAULT_CONFIG = {
   pixChave: '', pixNome: '', pixCidade: '', logo: '', corPrimaria: '#6b3f26',
   cupomLargura: '80', mensagemCupom: 'Obrigado pela preferência!',
   prazoPadrao: '30', limitePadrao: '', alertaLimitePct: '80', bloquearVencidos: 'false',
-  vencimentoRegra: 'diaUtil', vencimentoDiaUtil: '5', controlarEstoque: 'false', autoWhatsapp: 'true', autoImprimir: 'true',
+  vencimentoRegra: 'diaUtil', vencimentoDiaUtil: '5', controlarEstoque: 'false', autoWhatsapp: 'true', autoImprimir: 'true', waModo: 'manual',
   janelaDuplicidadeMin: '10', sessaoMinutos: '30', diasSemMovimento: '30',
   formas: JSON.stringify(DEFAULT_FORMAS),
   ultimoBackup: '', ultimoTesteRestauracao: '', resultadoTesteRestauracao: ''
 };
 const CONFIG_EDITAVEL = ['nome', 'fantasia', 'cnpj', 'telefone', 'endereco', 'cidade', 'pixChave', 'pixNome', 'pixCidade', 'logo',
   'corPrimaria', 'cupomLargura', 'mensagemCupom', 'prazoPadrao', 'limitePadrao', 'alertaLimitePct', 'bloquearVencidos',
-  'vencimentoRegra', 'vencimentoDiaUtil', 'controlarEstoque', 'autoWhatsapp', 'autoImprimir',
+  'vencimentoRegra', 'vencimentoDiaUtil', 'controlarEstoque', 'autoWhatsapp', 'autoImprimir', 'waModo',
   'janelaDuplicidadeMin', 'sessaoMinutos', 'diasSemMovimento', 'formas'];
 
 const UNITS = { kg: { base: 'g', f: 1000 }, g: { base: 'g', f: 1 }, L: { base: 'ml', f: 1000 }, ml: { base: 'ml', f: 1 }, un: { base: 'un', f: 1 } };
@@ -339,10 +339,13 @@ function doPost(e) {
     const run = () => {
       if (idem) { const c = cache.get('idem:' + idem); if (c) return JSON.parse(c); }
       const out = Object.assign({ ok: true }, a.run(user, req.payload || {}, idem) || {});
+      const wp = out._wa; delete out._wa;
       if (idem) { try { cache.put('idem:' + idem, JSON.stringify(out), 21600); } catch (x) { /* grande demais p/ cache: a planilha garante */ } }
-      return out;
+      return wp ? Object.assign({ _wa: wp }, out) : out;
     };
-    return json(a.read ? run() : withLock(run));
+    const res = a.read ? run() : withLock(run);
+    if (res._wa) { const v = res._wa; delete res._wa; res.wa = waEnviarVenda(user, v); }
+    return json(res);
   } catch (err) {
     return json({ ok: false, erro: err.message, codigo: err.codigo || '', extra: err.extra || null });
   }
@@ -606,6 +609,48 @@ function testarRestauracaoInt() {
 function backupDiario() { withLock(() => { fazerBackup('automático'); audit(null, 'BACKUP_AUTOMATICO', 'Sistema', '', null, null, '', ''); }); }
 function testeSemanal() { withLock(() => { const r = testarRestauracaoInt(); audit(null, 'TESTE_RESTAURACAO', 'Sistema', '', null, { resumo: r.resumo }, '', ''); }); }
 
+/* ============================ WhatsApp (API oficial da Meta) ============================ */
+const WA_VER = 'v21.0';
+const WA_MODELO = 'comprovante_venda';
+const WA_TEXTO = 'Olá, {{1}}! Segue o comprovante da sua compra em {{2}}.\n\nItens: {{3}}\nTotal: {{4}}\nPagamento: {{5}}\nSaldo em aberto: {{6}}\n\nQualquer dúvida, é só responder esta mensagem.';
+function waCfg() { const p = PropertiesService.getScriptProperties(); return { token: p.getProperty('waToken') || '', phoneId: p.getProperty('waPhoneId') || '', wabaId: p.getProperty('waWabaId') || '' }; }
+function waFone(t) { let d = String(t || '').replace(/\D/g, ''); if (d.length === 10 || d.length === 11) d = '55' + d; return d.length >= 12 && d.length <= 15 ? d : ''; }
+function waLimpa(s, n) { return String(s == null ? '' : s).replace(/[\r\n\t]+/g, ' ').replace(/ {4,}/g, '   ').trim().slice(0, n || 300) || '-'; }
+function waReq(path, payload) {
+  const c = waCfg();
+  if (!c.token) throw E('WhatsApp automático não configurado (falta o token).');
+  const o = { method: payload ? 'post' : 'get', headers: { Authorization: 'Bearer ' + c.token }, muteHttpExceptions: true };
+  if (payload) { o.contentType = 'application/json'; o.payload = JSON.stringify(payload); }
+  const r = UrlFetchApp.fetch('https://graph.facebook.com/' + WA_VER + '/' + path, o);
+  let j = {}; try { j = JSON.parse(r.getContentText() || '{}'); } catch (x) { /* resposta não-JSON */ }
+  if (r.getResponseCode() >= 300) { const er = j.error || {}; throw E('WhatsApp: ' + (er.error_user_msg || er.message || 'erro ' + r.getResponseCode())); }
+  return j;
+}
+function waModelo(to, params) {
+  const c = waCfg();
+  if (!c.phoneId) throw E('WhatsApp automático não configurado (falta o ID do número).');
+  return waReq(c.phoneId + '/messages', { messaging_product: 'whatsapp', to, type: 'template',
+    template: { name: WA_MODELO, language: { code: 'pt_BR' }, components: [{ type: 'body', parameters: params.map((t, i) => ({ type: 'text', text: waLimpa(t, i === 2 ? 700 : 120) })) }] } });
+}
+function waEnviarVenda(user, d) {
+  try {
+    const v = d.venda, c = DB.find('Clientes', 'id', v.clienteId);
+    const to = c && waFone(c.telefone);
+    if (!to) return { ok: false, erro: 'cliente sem celular válido' };
+    const cfg = cfgAll();
+    const f = v.forma === 'fiado' ? 'Fiado' + (v.vencimento ? ' (vence ' + String(v.vencimento).slice(8, 10) + '/' + String(v.vencimento).slice(5, 7) + '/' + String(v.vencimento).slice(0, 4) + ')' : '') : ((formas().find((x) => x.id === v.forma) || {}).nome || v.forma);
+    const saldo = r2(DB.rows('Vendas').filter((x) => x.clienteId === v.clienteId && x.forma === 'fiado' && x.status === 'ATIVA').reduce((s, x) => s + num(x.total), 0)
+      - DB.rows('Pagamentos').filter((x) => x.clienteId === v.clienteId && x.status !== 'ESTORNADO').reduce((s, x) => s + num(x.valor), 0));
+    const brl = (n) => 'R$ ' + num(n).toFixed(2).replace('.', ',');
+    waModelo(to, [String(c.apelido || c.nome).split(' ')[0], cfg.fantasia || cfg.nome || 'nossa loja',
+      d.itens.map((i) => num(i.quantidade) + 'x ' + i.nome + ' ' + brl(i.total)).join('; '), brl(v.total), f, brl(Math.max(0, saldo))]);
+    return { ok: true };
+  } catch (e) {
+    try { withLock(() => audit(user, 'WHATSAPP_FALHOU', 'Venda', d.venda.id, null, null, String(e.message).slice(0, 300), '')); } catch (x) { /* ignora */ }
+    return { ok: false, erro: String(e.message).replace(/^WhatsApp: /, '') };
+  }
+}
+
 /* ============================ Ações ============================ */
 const ACTIONS = {
   bootstrap: { read: true, run: (u) => ({ data: dados(u), user: { email: u.email, nome: u.nome, perfil: u.perfil, owner: u.owner, temPin: u.temPin, trocarSenha: u.trocarSenha } }) },
@@ -636,6 +681,52 @@ const ACTIONS = {
     }
   },
   ping: { read: true, run: () => ({ agora: now() }) },
+
+  /* ---------- WhatsApp automático ---------- */
+  whatsappStatus: {
+    admin: true, read: true,
+    run() {
+      const c = waCfg();
+      const out = { phoneId: c.phoneId, wabaId: c.wabaId, tokenFim: c.token ? c.token.slice(-4) : '', modelo: '' };
+      if (c.token && c.wabaId) {
+        try { const j = waReq(c.wabaId + '/message_templates?name=' + WA_MODELO + '&fields=name,status'); out.modelo = (j.data && j.data[0] && j.data[0].status) || 'NAO_CRIADO'; }
+        catch (e) { out.erro = e.message; }
+      }
+      return out;
+    }
+  },
+  salvarWhatsApp: {
+    admin: true,
+    run(user, p) {
+      const pr = PropertiesService.getScriptProperties();
+      const tk = String(p.token || '').trim();
+      if (tk) { if (!/^[A-Za-z0-9_\-.]{20,600}$/.test(tk)) throw E('Token inválido: copie o token inteiro, sem espaços.'); pr.setProperty('waToken', tk); }
+      pr.setProperty('waPhoneId', String(p.phoneId || '').replace(/\D/g, '').slice(0, 30));
+      pr.setProperty('waWabaId', String(p.wabaId || '').replace(/\D/g, '').slice(0, 30));
+      audit(user, 'WHATSAPP_CONFIGURADO', 'Config', 'whatsapp', null, { phoneId: p.phoneId, wabaId: p.wabaId, tokenAlterado: !!tk }, '', '');
+      return {};
+    }
+  },
+  criarModeloWa: {
+    admin: true, read: true,
+    run() {
+      const c = waCfg();
+      if (!c.wabaId) throw E('Informe o ID da conta do WhatsApp Business.');
+      waReq(c.wabaId + '/message_templates', { name: WA_MODELO, language: 'pt_BR', category: 'UTILITY',
+        components: [{ type: 'BODY', text: WA_TEXTO, example: { body_text: [['Maria', 'Vai um Café', '2x Café expresso R$ 12,00', 'R$ 12,00', 'Fiado (vence 08/01/2027)', 'R$ 57,50']] } }] });
+      return { modelo: 'PENDING' };
+    }
+  },
+  whatsappTeste: {
+    admin: true, read: true,
+    run(user, p) {
+      const to = waFone(p.telefone);
+      if (!to) throw E('Informe um celular com DDD.');
+      const cfg = cfgAll();
+      waModelo(to, ['teste', cfg.fantasia || cfg.nome || 'nossa loja', '1x Produto de teste R$ 1,00', 'R$ 1,00', 'Teste do sistema', 'R$ 0,00']);
+      return {};
+    }
+  },
   logout: { read: true, run: (u) => { CacheService.getScriptCache().remove('s:' + u.token); return {}; } },
 
   /* ---------- Vendas e fiados ---------- */
@@ -726,7 +817,9 @@ const ACTIONS = {
       DB.insert('Itens', itens);
       audit(user, forma === 'fiado' ? 'FIADO_LANCADO' : 'VENDA', 'Venda', id, null,
         { forma, total, clienteId, itens: itens.map((i) => i.quantidade + 'x ' + i.nome + ' @' + i.preco) }, (autorizadoPor ? 'Exceção autorizada. ' : '') + (typeof limiteExcedido !== 'undefined' && limiteExcedido ? 'Limite de crédito ultrapassado (alerta).' : ''), autorizadoPor);
-      return { venda, patch: { Vendas: [venda], Itens: itens, Produtos: mov.prods, Insumos: mov.ins } };
+      const out = { venda, patch: { Vendas: [venda], Itens: itens, Produtos: mov.prods, Insumos: mov.ins } };
+      if (cfgAll().waModo === 'api' && clienteId) out._wa = { venda, itens };
+      return out;
     }
   },
 

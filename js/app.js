@@ -1078,7 +1078,7 @@ const Config = {
   view: null,
   render(view) {
     this.view = view;
-    const abas = { empresa: ['store', 'Empresa'], pagamentos: ['card', 'Pagamentos'], regras: ['shield', 'Regras do fiado'], usuarios: ['users', 'Usuários'], backup: ['database', 'Backup e dados'], auditoria: ['history', 'Auditoria'] };
+    const abas = { empresa: ['store', 'Empresa'], pagamentos: ['card', 'Pagamentos'], regras: ['shield', 'Regras do fiado'], whatsapp: ['whatsapp', 'WhatsApp'], usuarios: ['users', 'Usuários'], backup: ['database', 'Backup e dados'], auditoria: ['history', 'Auditoria'] };
     view.innerHTML = `<div class="tabs">${Object.entries(abas).map(([k, [ic, l]]) => `<button class="tab ${this.aba === k ? 'active' : ''}" data-aba="${k}">${UI.icon(ic, 'sm')}${l}</button>`).join('')}</div><div data-c></div>`;
     U.$$('[data-aba]', view).forEach((b) => b.addEventListener('click', () => { this.aba = b.dataset.aba; this.render(view); }));
     this[this.aba](U.$('[data-c]', view));
@@ -1184,7 +1184,6 @@ const Config = {
         ${UI.field('Prazo em dias (se escolher prazo)', 'prazoPadrao', e.prazoPadrao, 'type="number" min="0" step="1"')}
         ${UI.field('Limite padrão de crédito (R$)', 'limitePadrao', e.limitePadrao, 'type="number" min="0" step="0.01"', 'Vazio = sem limite. O limite só avisa, não bloqueia.')}
       </div>
-      ${UI.check('Após confirmar a venda, enviar o comprovante no WhatsApp do cliente automaticamente', 'autoWhatsapp', U.isTrue(e.autoWhatsapp ?? 'true'))}
       ${UI.check('Após confirmar a venda, imprimir o comprovante automaticamente', 'autoImprimir', U.isTrue(e.autoImprimir ?? 'true'))}
       <div class="grid2">
         ${UI.field('Avisar quando o uso do limite passar de (%)', 'alertaLimitePct', e.alertaLimitePct, 'type="number" min="1" max="100" step="1"')}
@@ -1201,10 +1200,60 @@ const Config = {
       ev.preventDefault();
       const d = UI.formValues(ev.target);
       d.bloquearVencidos = String(!!d.bloquearVencidos);
-      d.autoWhatsapp = String(!!d.autoWhatsapp);
       d.autoImprimir = String(!!d.autoImprimir);
       this.salvar(d, 'Regras salvas.');
     });
+  },
+
+  async whatsapp(el) {
+    const e = Store.config;
+    const modo = Pdv.waModo();
+    el.innerHTML = `<div class="layout-2"><div>
+      <form class="card" data-m><div class="card-h"><h3>${UI.icon('whatsapp')} Comprovante no WhatsApp</h3></div><div class="card-b">
+        <p class="small text-2">Como o comprovante vai para o cliente depois de confirmar a venda:</p>
+        ${UI.select('Modo de envio', 'waModo', [['api', 'Automático — envia sozinho (API oficial)'], ['manual', 'Normal — abre o WhatsApp pronto, você toca em enviar'], ['off', 'Não enviar']], modo)}
+        <p class="xs muted">Em qualquer modo, o botão “WhatsApp” na ficha do cliente continua abrindo o WhatsApp normal para reenviar.</p>
+        <button class="btn btn-primary" type="submit">${UI.icon('check')}Salvar modo</button>
+      </div></form>
+      <div class="card"><div class="card-h"><h3>${UI.icon('info')} Custos</h3></div><div class="card-b small">
+        <p>O modo <b>Normal</b> é grátis.</p><p>O modo <b>Automático</b> usa a API oficial do WhatsApp: a Meta cobra por mensagem entregue, direto no cartão cadastrado na conta da Meta (cerca de R$ 0,035 por comprovante na tabela de 2026).</p>
+        <p class="xs muted">Se o envio automático falhar (ex.: cartão recusado na Meta), a venda é gravada normalmente e aparece um aviso.</p>
+      </div></div></div>
+      <form class="card" data-api><div class="card-h"><h3>${UI.icon('key')} API oficial (modo automático)</h3><span data-st>${UI.badge('verificando…')}</span></div><div class="card-b">
+        <p class="small text-2">Cole os códigos da sua conta Meta (veja o passo a passo em PDF).</p>
+        ${UI.field('Token de acesso permanente', 'token', '', 'type="password" autocomplete="off" data-tk', 'Fica guardado só no servidor; não aparece de novo.')}
+        ${UI.field('ID do número de telefone', 'phoneId', '', 'inputmode="numeric" autocomplete="off"')}
+        ${UI.field('ID da conta do WhatsApp Business', 'wabaId', '', 'inputmode="numeric" autocomplete="off"')}
+        <div class="row"><button class="btn btn-primary" type="submit">${UI.icon('check')}Salvar códigos</button>
+        <button class="btn" type="button" data-mod>${UI.icon('plus')}Criar modelo de comprovante</button>
+        <button class="btn" type="button" data-tst>${UI.icon('whatsapp')}Enviar teste</button></div>
+      </div></form></div>`;
+    U.$('[data-m]', el).addEventListener('submit', (ev) => { ev.preventDefault(); this.salvar({ waModo: UI.formValues(ev.target).waModo, autoWhatsapp: 'true' }, 'Modo de envio salvo.'); });
+    const st = U.$('[data-st]', el), f = U.$('[data-api]', el);
+    const nomes = { APPROVED: ['modelo aprovado', 'success'], PENDING: ['modelo em análise', 'warning'], REJECTED: ['modelo recusado', 'danger'], NAO_CRIADO: ['falta criar o modelo', 'warning'] };
+    const carregar = async () => {
+      try {
+        const j = await Api.call('whatsappStatus', {}, { tries: 1 });
+        f.phoneId.value = j.phoneId || ''; f.wabaId.value = j.wabaId || '';
+        f.token.placeholder = j.tokenFim ? `salvo (termina em …${j.tokenFim}) — cole só para trocar` : 'cole o token aqui';
+        const n = j.erro ? [j.erro, 'danger'] : !j.tokenFim ? ['não configurado', ''] : (nomes[j.modelo] || [String(j.modelo || 'sem dados').toLowerCase(), '']);
+        st.innerHTML = UI.badge(n[0], n[1]);
+      } catch (x) { st.innerHTML = UI.badge('sem conexão'); }
+    };
+    f.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const d = UI.formValues(ev.target);
+      if (await Ops.run('salvarWhatsApp', { token: d.token, phoneId: d.phoneId, wabaId: d.wabaId }, { ok: 'Códigos salvos.' })) { f.token.value = ''; carregar(); }
+    });
+    U.$('[data-mod]', el).addEventListener('click', async () => {
+      if (await Ops.run('criarModeloWa', {}, { ok: 'Modelo enviado para aprovação da Meta (costuma levar de minutos a algumas horas).' })) carregar();
+    });
+    U.$('[data-tst]', el).addEventListener('click', async () => {
+      const r = await UI.modal({ title: 'Enviar teste', icon: 'whatsapp', body: UI.field('Celular com DDD', 'fone', e.telefone || '', 'type="tel" inputmode="tel"'),
+        actions: [{ label: 'Cancelar', value: null }, { label: 'Enviar', value: 'ok', cls: 'btn-primary' }] });
+      if (r) await Ops.run('whatsappTeste', { telefone: r.data.fone }, { ok: 'Teste enviado. Confira o WhatsApp.' });
+    });
+    carregar();
   },
 
   usuarios(el) {
@@ -1401,6 +1450,7 @@ function boot() {
       UI.toast(`${op.descricao}: NÃO foi gravado — ${err.message}. Veja em Pendências.`, 'err');
       Api.call('bootstrap', {}, { tries: 1 }).then(() => App.refresh()).catch(() => {});
     } else if (op.rb) Object.entries(op.rb).forEach(([t, ids]) => Store.remove(t, ids)); // remove cópias locais que o servidor substituiu
+    if (j && j.wa && !j.wa.ok) UI.toast(`Comprovante NÃO foi enviado no WhatsApp: ${j.wa.erro}. Use o botão WhatsApp na ficha do cliente.`, 'err');
     else UI.toast(`${op.descricao}: gravado no servidor.`);
     App.updateStatus();
     if (err || !op.rb) App.refresh();
