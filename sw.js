@@ -1,5 +1,5 @@
 /* Service worker: app abre instantaneamente (arquivos em cache, atualizados em segundo plano). */
-const CACHE = 'pdv-2.2.0';
+const CACHE = 'pdv-2.3.0';
 const ARQ = ['./', 'index.html', 'styles.css', 'js/config.js', 'js/googleApi.js', 'js/paymentService.js', 'js/caderneta.js', 'js/pdv.js', 'js/relatorios.js', 'js/app.js'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ARQ)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {

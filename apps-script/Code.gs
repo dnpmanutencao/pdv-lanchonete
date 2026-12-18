@@ -22,7 +22,7 @@
  * =============================================================================
  */
 
-const VERSION = '2.2.0';
+const VERSION = '2.3.0';
 const SUPORTE = 'suporte';
 const TZ = 'America/Sao_Paulo';
 const BACKUP_FOLDER = 'PDV - Backups (não apagar)';
@@ -59,13 +59,15 @@ const DEFAULT_CONFIG = {
   nome: 'Vai um Café', fantasia: '', cnpj: '', telefone: '', endereco: '', cidade: '',
   pixChave: '', pixNome: '', pixCidade: '', logo: '', corPrimaria: '#6b3f26',
   cupomLargura: '80', mensagemCupom: 'Obrigado pela preferência!',
-  prazoPadrao: '30', limitePadrao: '', alertaLimitePct: '80', bloquearVencidos: 'true',
+  prazoPadrao: '30', limitePadrao: '', alertaLimitePct: '80', bloquearVencidos: 'false',
+  vencimentoRegra: 'diaUtil', vencimentoDiaUtil: '5', controlarEstoque: 'false', autoWhatsapp: 'true', autoImprimir: 'true',
   janelaDuplicidadeMin: '10', sessaoMinutos: '30', diasSemMovimento: '30',
   formas: JSON.stringify(DEFAULT_FORMAS),
   ultimoBackup: '', ultimoTesteRestauracao: '', resultadoTesteRestauracao: ''
 };
 const CONFIG_EDITAVEL = ['nome', 'fantasia', 'cnpj', 'telefone', 'endereco', 'cidade', 'pixChave', 'pixNome', 'pixCidade', 'logo',
   'corPrimaria', 'cupomLargura', 'mensagemCupom', 'prazoPadrao', 'limitePadrao', 'alertaLimitePct', 'bloquearVencidos',
+  'vencimentoRegra', 'vencimentoDiaUtil', 'controlarEstoque', 'autoWhatsapp', 'autoImprimir',
   'janelaDuplicidadeMin', 'sessaoMinutos', 'diasSemMovimento', 'formas'];
 
 const UNITS = { kg: { base: 'g', f: 1000 }, g: { base: 'g', f: 1 }, L: { base: 'ml', f: 1000 }, ml: { base: 'ml', f: 1 }, un: { base: 'un', f: 1 } };
@@ -115,6 +117,39 @@ function validCpf(c) {
 }
 function json(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 function ownerEmail() { return SUPORTE; }
+
+/* ============================ Vencimento: N-ésimo dia útil ============================ */
+function pascoa(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mes = Math.floor((h + l - 7 * m + 114) / 31), dia = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(y, mes - 1, dia, 12);
+}
+function feriados(y) {
+  const f = ['01-01', '04-21', '05-01', '09-07', '10-12', '11-02', '11-15', '11-20', '12-25'].map((x) => y + '-' + x);
+  const p = pascoa(y);
+  [-48, -47, -2, 60].forEach((n) => { const d = new Date(p); d.setDate(d.getDate() + n); f.push(Utilities.formatDate(d, TZ, 'yyyy-MM-dd')); });
+  return f;
+}
+/** N-ésimo dia útil do mês seguinte à data (seg a sex, sem feriados nacionais/carnaval/Sexta Santa/Corpus Christi). */
+function diaUtilMesSeguinte(dataStr, n) {
+  const d0 = parseLocal(String(dataStr).slice(0, 10));
+  let d = new Date(d0.getFullYear(), d0.getMonth() + 1, 1, 12);
+  const fer = feriados(d.getFullYear());
+  let c = 0;
+  for (let i = 0; i < 40; i++) {
+    const s = Utilities.formatDate(d, TZ, 'yyyy-MM-dd');
+    if (d.getDay() !== 0 && d.getDay() !== 6 && fer.indexOf(s) < 0) { c++; if (c >= n) return s; }
+    d.setDate(d.getDate() + 1);
+  }
+  return Utilities.formatDate(d, TZ, 'yyyy-MM-dd');
+}
+function calcVencimento(data, cliente) {
+  const cfg = cfgAll();
+  if (cfg.vencimentoRegra === 'diaUtil') return diaUtilMesSeguinte(data, Math.max(1, Math.round(num(cfg.vencimentoDiaUtil) || 5)));
+  const prazo = cliente && String(cliente.prazoDias) !== '' ? cliente.prazoDias : cfg.prazoPadrao;
+  return String(prazo) === '' ? '' : addDays(data, Math.max(0, Math.round(num(prazo))));
+}
 
 /* ============================ Banco (planilha) ============================ */
 const CACHED = { Config: 1, Usuarios: 1 };
@@ -618,6 +653,7 @@ const ACTIONS = {
       if (!entrada.length) throw E('Adicione pelo menos um item.');
       if (entrada.length > 200) throw E('Itens demais em uma venda.');
       const data = now();
+      const controla = isTrue(cfgAll().controlarEstoque);
       const cid = str(p.id, 50);
       const id = /^V[A-Z0-9]{6,40}$/.test(cid) && !DB.findFast('Vendas', 'id', cid) ? cid : uid('V');
       const itens = [];
@@ -637,7 +673,7 @@ const ACTIONS = {
         const pr = DB.find('Produtos', 'id', it.produtoId);
         if (!pr || !isTrue(pr.ativo)) throw E('Produto indisponível: ' + (it.nome || it.produtoId));
         const preco = r2(pr.preco); // preço do cadastro NO MOMENTO da venda (fica congelado no item)
-        somarBaixa(pr, q, baixa);
+        if (controla) somarBaixa(pr, q, baixa);
         itens.push({ id: id + '-' + (idx + 1), vendaId: id, data, produtoId: pr.id, nome: pr.nome, quantidade: q, unidade: pr.unidade || 'un', preco, total: r2(preco * q), cmv: r2(custoProduto(pr) * q), avulso: '', justificativa: '' });
       });
       const subtotal = r2(itens.reduce((s, i) => s + i.total, 0));
@@ -660,16 +696,13 @@ const ACTIONS = {
             if (!isTrue(c.ativo)) throw E('Cliente inativo. Reative o cadastro para lançar.');
             const motivos = [];
             const saldo = saldoCliente(c.id);
+            var limiteExcedido = false;
             if (isTrue(c.bloqueado)) motivos.push('Cliente bloqueado para novos lançamentos' + (c.motivoBloqueio ? ' (' + c.motivoBloqueio + ')' : '') + '.');
-            if (String(c.limite) !== '') {
-              const lim = num(c.limite);
-              if (saldo + total > lim + 0.004) motivos.push('Limite ultrapassado: limite ' + brl(lim) + ', saldo ' + brl(saldo) + ', esta compra ' + brl(total) + '.');
-            }
+            if (String(c.limite) !== '' && saldo + total > num(c.limite) + 0.004) limiteExcedido = true; // só alerta (não bloqueia)
             const v = vencidosCliente(c.id);
             if (v.total > 0 && isTrue(cfgAll().bloquearVencidos)) motivos.push('Há ' + brl(v.total) + ' vencido desde ' + fmtBr(v.desde) + '.');
             autorizadoPor = exigirExcecao(user, p, motivos);
-            const prazo = String(c.prazoDias) !== '' ? c.prazoDias : cfgAll().prazoPadrao;
-            vencimento = String(prazo) === '' ? '' : addDays(data, Math.max(0, Math.round(num(prazo))));
+            vencimento = calcVencimento(data, c);
           }
         }
       }
@@ -692,7 +725,7 @@ const ACTIONS = {
       DB.insert('Vendas', [venda]);
       DB.insert('Itens', itens);
       audit(user, forma === 'fiado' ? 'FIADO_LANCADO' : 'VENDA', 'Venda', id, null,
-        { forma, total, clienteId, itens: itens.map((i) => i.quantidade + 'x ' + i.nome + ' @' + i.preco) }, autorizadoPor ? 'Exceção autorizada' : '', autorizadoPor);
+        { forma, total, clienteId, itens: itens.map((i) => i.quantidade + 'x ' + i.nome + ' @' + i.preco) }, (autorizadoPor ? 'Exceção autorizada. ' : '') + (typeof limiteExcedido !== 'undefined' && limiteExcedido ? 'Limite de crédito ultrapassado (alerta).' : ''), autorizadoPor);
       return { venda, patch: { Vendas: [venda], Itens: itens, Produtos: mov.prods, Insumos: mov.ins } };
     }
   },
@@ -982,7 +1015,7 @@ const ACTIONS = {
       const x = p.usuario || {};
       const email = str(x.email, 40).toLowerCase();
       if (!/^[a-z0-9._-]{3,30}$/.test(email)) throw E('Usuário deve ter de 3 a 30 caracteres: letras, números, ponto, hífen ou _ (sem espaços).');
-      const perfil = x.perfil === 'admin' ? 'admin' : 'funcionario';
+      const perfil = 'admin'; // perfil único: administrador
       const ativo = x.ativo === undefined ? true : isTrue(x.ativo);
       const cur = DB.find('Usuarios', 'email', email);
       if (email === SUPORTE && (perfil !== 'admin' || !ativo)) throw E('O usuário de suporte é sempre administrador ativo.');

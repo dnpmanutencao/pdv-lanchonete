@@ -185,7 +185,7 @@ const Fiados = {
         <div class="grid2">${UI.field('Apelido / como é conhecido', 'apelido', v.apelido, 'maxlength="60" autocomplete="off"')}${UI.field('Telefone / WhatsApp', 'telefone', U.fmtPhone(v.telefone), 'type="tel" inputmode="tel" maxlength="20" autocomplete="off"', 'Com DDD')}</div>
         ${UI.field('CPF (opcional)', 'cpf', U.fmtCpf(v.cpf), 'inputmode="numeric" maxlength="14" autocomplete="off"', 'Peça só quando for realmente necessário (LGPD).')}
         ${UI.textarea('Observações', 'obs', v.obs, 'rows="2" maxlength="300"')}
-        ${admin ? `<div class="grid2">${UI.field('Limite de crédito (R$)', 'limite', v.limite, 'type="number" min="0" step="0.01" inputmode="decimal"', 'Vazio = sem limite')}${UI.field('Prazo para pagar (dias)', 'prazoDias', v.prazoDias, 'type="number" min="0" step="1"', 'Vazio = sem vencimento')}</div>
+        ${admin ? `<div class="grid2">${UI.field('Limite de crédito (R$)', 'limite', v.limite, 'type="number" min="0" step="0.01" inputmode="decimal"', 'Vazio = sem limite. Só avisa, não bloqueia.')}${(cfg.vencimentoRegra || 'diaUtil') === 'diaUtil' ? `<div class="field"><span>Vencimento</span><div class="input" style="display:flex;align-items:center">${U.esc(U.regraVencTxt())}</div><span class="hint">Padrão para todos os clientes (Configurações › Regras).</span></div>` : UI.field('Prazo para pagar (dias)', 'prazoDias', v.prazoDias, 'type="number" min="0" step="1"', 'Vazio = sem vencimento')}</div>
           ${novo ? '' : UI.check('Cadastro ativo', 'ativo', U.isTrue(v.ativo))}`
           : `<div class="alert alert-info">${UI.icon('info')}<span>Limite e prazo: ${v.limite !== '' ? U.money(v.limite) : 'sem limite'} · ${v.prazoDias !== '' ? v.prazoDias + ' dias' : 'sem vencimento'}. Só o administrador altera.</span></div>`}
         ${novo ? '' : UI.field('Motivo da alteração (opcional)', 'motivo', '', 'maxlength="200"')}`,
@@ -201,7 +201,7 @@ const Fiados = {
     if (!r) return null;
     const d = r.data;
     const cliente = { id: c && c.id, nome: d.nome, apelido: d.apelido, telefone: d.telefone, cpf: d.cpf, obs: d.obs };
-    if (admin) { cliente.limite = d.limite; cliente.prazoDias = d.prazoDias; if (!novo) cliente.ativo = d.ativo; }
+    if (admin) { cliente.limite = d.limite; if (d.prazoDias !== undefined) cliente.prazoDias = d.prazoDias; if (!novo) cliente.ativo = d.ativo; }
     const j = await Ops.run('salvarCliente', { cliente, motivo: d.motivo }, { ok: novo ? 'Cliente cadastrado.' : 'Cadastro atualizado.' });
     if (!j) return null;
     if (this.view && App.current === 'fiados') this.render(this.view);
@@ -235,7 +235,7 @@ const Fiados = {
           <div class="stat"><span>Vencido</span><b class="${r.vencido ? 'neg' : ''}">${r.vencido ? U.money(r.vencido) : '—'}</b></div>
           <div class="stat"><span>Próximo vencimento</span><b>${r.proxVenc ? U.fmtDate(r.proxVenc) : '—'}</b></div>
           <div class="stat"><span>Em aberto há</span><b>${r.saldo > 0.004 ? r.diasAberto + ' dia(s)' : '—'}</b></div>
-          <div class="stat"><span>Prazo</span><b>${String(c.prazoDias) !== '' ? c.prazoDias + ' dias' : 'sem vencimento'}</b></div>
+          <div class="stat"><span>Vencimento</span><b>${(Store.config.vencimentoRegra || 'diaUtil') === 'diaUtil' ? U.esc(U.regraVencTxt()) : (String(c.prazoDias) !== '' ? c.prazoDias + ' dias' : 'sem vencimento')}</b></div>
         </div>
         <div class="action-bar">
           <button class="btn btn-primary" data-act="fiado" ${U.isTrue(c.ativo) ? '' : 'disabled'}>${UI.icon('book')}Lançar fiado</button>

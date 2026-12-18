@@ -40,6 +40,34 @@ const U = {
     return U.fmtDate(s);
   },
   digits: (s) => String(s ?? '').replace(/\D/g, ''),
+  feriados(y) {
+    const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+    const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+    const p = new Date(y, Math.floor((h + l - 7 * m + 114) / 31) - 1, ((h + l - 7 * m + 114) % 31) + 1, 12);
+    const out = ['01-01', '04-21', '05-01', '09-07', '10-12', '11-02', '11-15', '11-20', '12-25'].map((x) => y + '-' + x);
+    [-48, -47, -2, 60].forEach((n) => { const x = new Date(p); x.setDate(x.getDate() + n); out.push(U.localIso(x).slice(0, 10)); });
+    return out;
+  },
+  diaUtilMesSeguinte(dataStr, n) {
+    const d0 = new Date(String(dataStr).slice(0, 10) + 'T12:00:00');
+    const d = new Date(d0.getFullYear(), d0.getMonth() + 1, 1, 12);
+    const fer = U.feriados(d.getFullYear());
+    let c = 0;
+    for (let i = 0; i < 40; i++) {
+      const s = U.localIso(d).slice(0, 10);
+      if (d.getDay() !== 0 && d.getDay() !== 6 && !fer.includes(s)) { c++; if (c >= n) return s; }
+      d.setDate(d.getDate() + 1);
+    }
+    return U.localIso(d).slice(0, 10);
+  },
+  vencimento(data, cliente) {
+    const cfg = Store.config;
+    if ((cfg.vencimentoRegra || 'diaUtil') === 'diaUtil') return U.diaUtilMesSeguinte(data, Math.max(1, Math.round(U.num(cfg.vencimentoDiaUtil) || 5)));
+    const prazo = cliente && String(cliente.prazoDias ?? '') !== '' ? cliente.prazoDias : cfg.prazoPadrao;
+    return String(prazo ?? '') === '' ? '' : U.addDays(data, Math.max(0, Math.round(U.num(prazo))));
+  },
+  regraVencTxt() { const c = Store.config; return (c.vencimentoRegra || 'diaUtil') === 'diaUtil' ? `${U.num(c.vencimentoDiaUtil) || 5}º dia útil do mês seguinte` : `${c.prazoPadrao || '—'} dias após a compra`; },
+  estoqueAtivo() { return U.isTrue(Store.config.controlarEstoque); },
   fmtPhone(s) {
     const d = U.digits(s).replace(/^55(?=\d{10,11}$)/, '');
     if (d.length === 11) return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
@@ -452,7 +480,7 @@ const App = {
     painel: { title: 'Painel', icon: 'dashboard', group: 'Operação', render: (v) => Painel.render(v) },
     vender: { title: 'Vender', icon: 'cart', group: 'Operação', render: (v) => Pdv.render(v) },
     fiados: { title: 'Fiados e clientes', short: 'Fiados', icon: 'book', group: 'Operação', render: (v) => Fiados.render(v) },
-    estoque: { title: 'Produtos e estoque', short: 'Produtos', icon: 'package', group: 'Gestão', admin: true, render: (v) => Estoque.render(v) },
+    estoque: { title: 'Produtos', short: 'Produtos', icon: 'package', group: 'Gestão', admin: true, render: (v) => Estoque.render(v) },
     relatorios: { title: 'Relatórios', icon: 'chart', group: 'Gestão', admin: true, render: (v) => Relatorios.render(v) },
     config: { title: 'Configurações', short: 'Ajustes', icon: 'settings', group: 'Gestão', admin: true, render: (v) => Config.render(v) }
   },
@@ -772,6 +800,7 @@ const Estoque = {
   },
 
   render(view) {
+    if (!U.estoqueAtivo()) return this.renderSimples(view);
     this.view = view;
     App.setActions(`<button class="btn btn-primary" data-np>${UI.icon('plus')}<span class="hide-sm">Produto</span></button><button class="btn" data-ni>${UI.icon('layers')}<span class="hide-sm">Insumo</span></button>`, (el) => {
       U.$('[data-np]', el).addEventListener('click', () => this.editarProduto(null));
@@ -796,6 +825,48 @@ const Estoque = {
     this.table();
   },
   match(n) { const t = U.norm(this.filtro); return !t || U.norm(n).includes(t); },
+
+  /* --- modo simples (sem estoque): só nome e preço --- */
+  renderSimples(view) {
+    this.view = view;
+    App.setActions(`<button class="btn btn-primary" data-np>${UI.icon('plus')}<span class="hide-sm">Novo produto</span></button>`, (el) => U.$('[data-np]', el).addEventListener('click', () => this.produtoSimples(null)));
+    U.$('#page-sub').textContent = `${Store.data.Produtos.filter((p) => U.isTrue(p.ativo)).length} produtos ativos`;
+    view.innerHTML = `<div class="toolbar"><div class="search">${UI.icon('search')}<input type="search" data-q placeholder="Buscar produto" value="${U.esc(this.filtro)}"></div></div>
+      <div class="card"><div class="card-b flush" data-t></div></div>
+      <p class="xs muted mt">Mudar o preço vale só para vendas novas: cada venda guarda o preço do momento.</p>`;
+    const draw = () => {
+      const l = Store.data.Produtos.filter((p) => this.match(p.nome)).sort((a, b) => (U.isTrue(b.ativo) - U.isTrue(a.ativo)) || String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+      const el = U.$('[data-t]', view);
+      el.innerHTML = l.length ? l.map((p) => `<div class="list-item ${U.isTrue(p.ativo) ? '' : 'muted'}" data-ed="${U.esc(p.id)}">
+          <div class="li-main"><div class="li-title">${U.esc(p.nome)} ${U.isTrue(p.ativo) ? '' : UI.badge('inativo')}</div></div>
+          <div class="li-end"><b>${U.money(p.preco)}</b></div>${UI.icon('chevron')}</div>`).join('') : UI.empty('package', 'Nenhum produto', 'Toque em “Novo produto”.');
+      U.$$('[data-ed]', el).forEach((x) => x.addEventListener('click', () => this.produtoSimples(this.produto(x.dataset.ed))));
+    };
+    const q = U.$('[data-q]', view);
+    q.addEventListener('input', U.debounce(() => { this.filtro = q.value; draw(); }, 100));
+    draw();
+  },
+
+  async produtoSimples(p) {
+    const novo = !p;
+    const ativo = p ? U.isTrue(p.ativo) : true;
+    const r = await UI.modal({
+      title: novo ? 'Novo produto' : 'Editar produto', icon: 'tag',
+      body: `${UI.field('Nome do produto', 'nome', p ? p.nome : '', 'required maxlength="80" autocomplete="off"')}
+        ${UI.field('Preço de venda (R$)', 'preco', p ? U.num(p.preco).toFixed(2) : '', 'type="number" step="0.01" min="0.01" inputmode="decimal"')}`,
+      actions: [...(!novo ? [{ label: ativo ? 'Desativar' : 'Reativar', value: 'toggle', cls: 'btn-ghost' }] : []), { label: 'Cancelar', value: null }, { label: 'Salvar', value: 'ok', cls: 'btn-primary' }],
+      validate(el, v) {
+        if (v === 'toggle') return '';
+        if (!el.querySelector('[name=nome]').value.trim()) return 'Informe o nome do produto.';
+        return U.num(el.querySelector('[name=preco]').value) > 0 ? '' : 'Informe o preço de venda.';
+      }
+    });
+    if (!r) return;
+    const nAtivo = r.value === 'toggle' ? !ativo : ativo;
+    const j = await Ops.run('salvarProduto', { produto: { id: p && p.id, tipo: 'revenda', nome: r.data.nome || p.nome, preco: r.data.preco || p.preco, categoria: '', custo: 0, estoqueMin: 0, ativo: nAtivo } },
+      { ok: r.value === 'toggle' ? (nAtivo ? 'Produto reativado.' : 'Produto desativado.') : 'Produto salvo.' });
+    if (j) this.renderSimples(this.view);
+  },
 
   table() {
     const el = U.$('[data-t]', this.view);
@@ -1106,14 +1177,20 @@ const Config = {
     const e = Store.config;
     el.innerHTML = `<form class="card" data-f style="max-width:760px"><div class="card-h"><h3>${UI.icon('shield')} Regras do fiado e segurança</h3></div><div class="card-b">
       <div class="grid2">
-        ${UI.field('Prazo padrão para pagar (dias)', 'prazoPadrao', e.prazoPadrao, 'type="number" min="0" step="1"', 'Vale para clientes novos. Vazio = sem vencimento.')}
-        ${UI.field('Limite padrão de crédito (R$)', 'limitePadrao', e.limitePadrao, 'type="number" min="0" step="0.01"', 'Vazio = sem limite definido.')}
+        ${UI.select('Vencimento das contas', 'vencimentoRegra', [['diaUtil', 'Dia útil do mês seguinte'], ['dias', 'Prazo em dias após a compra']], e.vencimentoRegra || 'diaUtil')}
+        ${UI.field('Dia útil (ex.: 5 = 5º dia útil)', 'vencimentoDiaUtil', e.vencimentoDiaUtil || 5, 'type="number" min="1" max="20" step="1"', 'Seg a sex, sem feriados nacionais.')}
       </div>
+      <div class="grid2">
+        ${UI.field('Prazo em dias (se escolher prazo)', 'prazoPadrao', e.prazoPadrao, 'type="number" min="0" step="1"')}
+        ${UI.field('Limite padrão de crédito (R$)', 'limitePadrao', e.limitePadrao, 'type="number" min="0" step="0.01"', 'Vazio = sem limite. O limite só avisa, não bloqueia.')}
+      </div>
+      ${UI.check('Após confirmar a venda, enviar o comprovante no WhatsApp do cliente automaticamente', 'autoWhatsapp', U.isTrue(e.autoWhatsapp ?? 'true'))}
+      ${UI.check('Após confirmar a venda, imprimir o comprovante automaticamente', 'autoImprimir', U.isTrue(e.autoImprimir ?? 'true'))}
       <div class="grid2">
         ${UI.field('Avisar quando o uso do limite passar de (%)', 'alertaLimitePct', e.alertaLimitePct, 'type="number" min="1" max="100" step="1"')}
         ${UI.field('Clientes sem movimento após (dias)', 'diasSemMovimento', e.diasSemMovimento, 'type="number" min="1" step="1"', 'Usado no relatório “sem movimentação”.')}
       </div>
-      ${UI.check('Bloquear novos fiados de quem tem conta vencida (exige PIN do administrador)', 'bloquearVencidos', U.isTrue(e.bloquearVencidos))}
+      ${UI.check('Avisar antes de vender no fiado para quem tem conta vencida', 'bloquearVencidos', U.isTrue(e.bloquearVencidos))}
       <div class="grid2">
         ${UI.field('Alerta de pagamento duplicado (minutos)', 'janelaDuplicidadeMin', e.janelaDuplicidadeMin, 'type="number" min="0" step="1"', 'Pagamento igual do mesmo cliente nesse intervalo pede confirmação.')}
         ${UI.field('Encerrar sessão após inatividade (minutos)', 'sessaoMinutos', e.sessaoMinutos, 'type="number" min="5" max="360" step="1"')}
@@ -1124,6 +1201,8 @@ const Config = {
       ev.preventDefault();
       const d = UI.formValues(ev.target);
       d.bloquearVencidos = String(!!d.bloquearVencidos);
+      d.autoWhatsapp = String(!!d.autoWhatsapp);
+      d.autoImprimir = String(!!d.autoImprimir);
       this.salvar(d, 'Regras salvas.');
     });
   },
@@ -1134,20 +1213,14 @@ const Config = {
     const meu = lista.find((u) => u.email === me.email) || {};
     el.innerHTML = `<div class="layout-2"><div class="card"><div class="card-h"><h3>${UI.icon('users')} Usuários</h3><button class="btn btn-sm btn-primary" data-novo>${UI.icon('userPlus', 'sm')}Adicionar</button></div>
       <div class="card-b flush">${lista.map((u) => `<div class="list-item" data-u="${U.esc(u.email)}">${UI.avatar(u.nome || u.email)}
-        <div class="li-main"><div class="li-title">${U.esc(u.nome || u.email)} ${UI.badge(u.perfil === 'admin' ? 'Administrador' : 'Funcionário', u.perfil === 'admin' ? 'brand' : '')} ${U.isTrue(u.ativo) ? '' : UI.badge('inativo', 'danger')} ${u.email === Store.info.owner ? UI.badge('dono') : ''}</div>
+        <div class="li-main"><div class="li-title">${U.esc(u.nome || u.email)} ${U.isTrue(u.ativo) ? '' : UI.badge('inativo', 'danger')} ${u.email === Store.info.owner ? UI.badge('dono') : ''}</div>
         <div class="li-sub">usuário: ${U.esc(u.email)} · último acesso ${u.ultimoAcesso ? U.fmtDateTime(u.ultimoAcesso) : 'nunca'}</div></div>${UI.icon('chevron')}</div>`).join('')}</div></div>
-      <div><div class="card"><div class="card-h"><h3>${UI.icon('key')} Meu PIN de autorização</h3>${meu.temPin ? UI.badge('definido', 'success') : UI.badge('não definido', 'warning')}</div><div class="card-b">
-        <p class="small text-2">Com o PIN, você autoriza no balcão exceções feitas por funcionários (limite, conta vencida, cliente bloqueado) e correções (cancelamentos e estornos), sem precisar entrar com a sua conta.</p>
-        <button class="btn btn-soft" data-pin>${UI.icon('key')}${meu.temPin ? 'Trocar PIN' : 'Definir PIN'}</button>
-      </div></div>
-      <div class="card"><div class="card-h"><h3>${UI.icon('shield')} Perfis</h3></div><div class="card-b small">
-        <p><b>Funcionário:</b> vende, lança fiado, registra pagamentos, cadastra e consulta clientes e extratos.</p>
-        <p><b>Administrador:</b> tudo do funcionário + produtos e preços, limites e bloqueios, cancelamentos/estornos, relatórios, usuários, backup e auditoria.</p>
+      <div><div class="card"><div class="card-h"><h3>${UI.icon('shield')} Acesso</h3></div><div class="card-b small">
+        <p>Todos os usuários são <b>administradores</b> e têm acesso completo.</p>
         <p class="muted xs">Cada pessoa tem usuário e senha próprios. Não compartilhe acessos: o histórico registra quem fez cada operação. O usuário <b>suporte</b> é do responsável técnico.</p>
       </div></div></div></div>`;
     U.$('[data-novo]', el).addEventListener('click', () => this.editarUsuario(null));
     U.$$('[data-u]', el).forEach((x) => x.addEventListener('click', () => this.editarUsuario(Store.data.Usuarios.find((u) => u.email === x.dataset.u))));
-    U.$('[data-pin]', el).addEventListener('click', () => this.definirPin());
   },
 
   async editarUsuario(u) {
@@ -1157,7 +1230,6 @@ const Config = {
       body: `${UI.field('Nome', 'nome', u ? u.nome : '', 'maxlength="60"')}
         ${UI.field('Usuário (login)', 'email', u ? u.email : '', `${novo ? '' : 'readonly'} autocapitalize="none" autocomplete="off" spellcheck="false" maxlength="30"`, 'Letras, números, ponto ou hífen. Ex.: ana, joao.silva')}
         ${novo ? UI.field('Senha inicial (opcional)', 'senha', '', 'type="text" autocomplete="off" maxlength="40"', 'Vazio = o sistema gera uma. A pessoa troca no primeiro acesso.') : ''}
-        ${UI.select('Perfil', 'perfil', [['funcionario', 'Funcionário'], ['admin', 'Administrador']], u ? u.perfil : 'funcionario')}
         ${UI.check('Acesso ativo', 'ativo', u ? U.isTrue(u.ativo) : true)}`,
       actions: [...(!novo ? [{ label: 'Redefinir senha', value: 'reset', cls: 'btn-ghost', icon: 'key', keepOpen: true }] : []), { label: 'Cancelar', value: null }, { label: 'Salvar', value: 'ok', cls: 'btn-primary' }],
       onAction: async (v, el, { close }) => {
@@ -1175,7 +1247,7 @@ const Config = {
       }
     });
     if (!r) return;
-    const j = await Ops.run('salvarUsuario', { usuario: { email: r.data.email.trim().toLowerCase(), nome: r.data.nome, perfil: r.data.perfil, ativo: r.data.ativo, senha: r.data.senha || '' } }, { ok: 'Usuário salvo.' });
+    const j = await Ops.run('salvarUsuario', { usuario: { email: r.data.email.trim().toLowerCase(), nome: r.data.nome, perfil: 'admin', ativo: r.data.ativo, senha: r.data.senha || '' } }, { ok: 'Usuário salvo.' });
     if (!j) return;
     if (j.senhaTemporaria) await this.mostrarSenha(r.data.email.trim().toLowerCase(), j.senhaTemporaria);
     this.render(this.view);

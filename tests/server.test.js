@@ -44,7 +44,8 @@ r=call('alterarSenha',{atual:PW,nova:'Cafe@2026'},adm); check('troca de senha', 
 r=call('login',{usuario:'ana',senha:'x'}); check('usuário inexistente recusado', !r.ok && r.codigo==='SESSAO', r);
 for(let i=0;i<5;i++) r=call('login',{usuario:'suporte',senha:'errada'}); r=call('login',{usuario:'suporte',senha:'Cafe@2026'}); check('bloqueio após 5 senhas erradas', !r.ok && /bloqueado/.test(r.erro), r);
 ctx.DB._c={}; ctx.DB._h={}; const su=ctx.DB.find('Usuarios','email','suporte'); su.bloqueadoAte=''; ctx.DB.update('Usuarios',su);
-r=call('salvarUsuario',{usuario:{email:'ana',nome:'Ana',perfil:'funcionario',senha:'ana123'}},adm); check('admin cadastra funcionária com senha', r.ok, r);
+r=call('salvarUsuario',{usuario:{email:'ana',nome:'Ana',perfil:'funcionario',senha:'ana123'}},adm); check('novo usuário é sempre ADM (perfil único)', r.ok && r.patch.Usuarios[0].perfil==='admin', r);
+ctx.DB._c={}; ctx.DB._h={}; const anaU=ctx.DB.find('Usuarios','email','ana'); anaU.perfil='funcionario'; ctx.DB.update('Usuarios',anaU); call('salvarConfig',{valores:{controlarEstoque:'true',vencimentoRegra:'dias'}},adm);
 r=call('login',{usuario:'ana',senha:'ana123'}); const fun=r.token; check('funcionária entra (troca pedida)', r.ok && r.user.perfil==='funcionario' && r.user.trocarSenha, r);
 r=call('alterarSenha',{atual:'ana123',nova:'ana4567'},fun); check('funcionária troca senha', r.ok, r);
 check('senha não fica em texto', !JSON.stringify(ss.getSheetByName('Usuarios').data).includes('ana4567'));
@@ -65,11 +66,8 @@ r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:cafe.
 r=call('salvarProduto',{produto:{id:cafe.id,nome:'Café expresso',preco:6,tipo:'revenda',custo:1.2,estoqueMin:5}},adm); check('preço alterado', r.ok);
 ctx.DB._c={}; ctx.DB._h={}; const its=ctx.DB.rows('Itens').filter(i=>i.vendaId===v1.id);
 check('venda antiga mantém preço original', its.find(i=>i.produtoId===cafe.id).preco===5, its);
-r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:cafe.id,quantidade:6}]},fun,'K2'); check('estouro de limite pede PIN do admin', !r.ok && r.codigo==='AUTORIZAR', r);
-r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:cafe.id,quantidade:6}]},adm,'K3'); check('admin precisa confirmar exceção', !r.ok && r.codigo==='CONFIRMAR', r);
+r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:cafe.id,quantidade:6}]},adm,'K3'); const v2=r.venda; check('limite ultrapassado é só alerta (venda concluída)', r.ok && v2.total===36, r);
 r=call('definirPin',{pin:'4821'},adm); check('admin define PIN', r.ok, r);
-r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:cafe.id,quantidade:6}],autorizacao:{pin:'1111'}},fun,'K2'); check('PIN errado recusado', !r.ok && r.codigo==='AUTORIZAR', r);
-r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:cafe.id,quantidade:6}],autorizacao:{pin:'4821'}},fun,'K2'); const v2=r.venda; check('PIN correto autoriza e registra quem autorizou', r.ok && v2.autorizadoPor==='suporte', r);
 r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:pao.id,quantidade:5}]},adm,'K4'); check('estoque insuficiente pede confirmação', !r.ok && r.codigo==='CONFIRMAR' && r.extra.tipo==='estoque', r);
 r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{avulso:true,descricao:'Bolo',preco:7,quantidade:1}]},fun,'K5'); check('avulso exige justificativa', !r.ok, r);
 r=call('registrarPagamento',{id:'PCLIENTE123456',clienteId:joao.id,valor:20,forma:'pix'},fun,'P1'); check('usa o id gerado no aparelho', r.ok && r.pagamento.id==='PCLIENTE123456', r);
@@ -88,9 +86,10 @@ r=call('bloquearCliente',{id:joao.id,bloqueado:true,motivo:'atrasos frequentes'}
 r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:cafe.id,quantidade:1}]},fun,'K9'); check('cliente bloqueado exige autorização', !r.ok && r.codigo==='AUTORIZAR', r);
 r=call('registrarVenda',{forma:'dinheiro',itens:[{produtoId:cafe.id,quantidade:1}],pagamento:{recebido:10}},fun,'K10'); check('venda à vista com troco', r.ok && r.venda.troco===4 && r.venda.total===6, r);
 r=call('auditoria',{},fun); check('funcionária não vê auditoria', !r.ok && r.codigo==='PERMISSAO', r);
-r=call('auditoria',{},adm); const acoes=r.rows.map(x=>x.acao); check('auditoria registra operações', ['LOGIN','FIADO_LANCADO','PRECO_ALTERADO','VENDA_CANCELADA','PAGAMENTO_ESTORNADO','AUTORIZACAO_NEGADA','LOGIN_NEGADO','CLIENTE_BLOQUEADO'].every(a=>acoes.includes(a)), acoes);
+r=call('auditoria',{},adm); const acoes=r.rows.map(x=>x.acao); check('auditoria registra operações', ['LOGIN','FIADO_LANCADO','PRECO_ALTERADO','VENDA_CANCELADA','PAGAMENTO_ESTORNADO','LOGIN_NEGADO','CLIENTE_BLOQUEADO'].every(a=>acoes.includes(a)), acoes);
 r=call('bootstrap',{}, 'token-falso'); check('sessão inválida bloqueada', !r.ok && r.codigo==='SESSAO', r);
-r=call('salvarUsuario',{usuario:{email:'suporte',perfil:'funcionario'}},adm); check('suporte não pode ser rebaixado', !r.ok, r);
+r=call('salvarUsuario',{usuario:{email:'suporte',perfil:'funcionario'}},adm); check('suporte continua administrador', (!r.ok) || r.patch.Usuarios[0].perfil==='admin', r);
 r=call('salvarConfig',{valores:{formas:JSON.stringify([{id:'dinheiro',nome:'Dinheiro',tipo:'dinheiro',taxa:0},{id:'vr',nome:'Vale-refeição',tipo:'outro',taxa:3.5}])}},adm); check('formas de pagamento configuráveis', r.ok && JSON.parse(r.config.formas)[1].nome==='Vale-refeição', r);
 r=call('salvarCliente',{cliente:{nome:'=HYPERLINK("x")'}},adm); ctx.DB._c={}; ctx.DB._h={}; const raw=ss.getSheetByName('Clientes').data.find(x=>String(x[1]).includes('HYPERLINK')); check('fórmula maliciosa gravada como texto', r.ok && raw && raw[1]==='=HYPERLINK("x")' , raw);
+const du=(d,n)=>vm.runInContext(`diaUtilMesSeguinte('${d}',${n})`,ctx); check('5º dia útil: compra 18/12/2026 vence 08/01/2027 (1º de jan feriado)', du('2026-12-18',5)==='2027-01-08', du('2026-12-18',5)); check('5º dia útil pula Sexta-feira Santa (abr/2026)', du('2026-03-10',5)==='2026-04-08', du('2026-03-10',5));
 console.log(fails? `\n${fails} FALHA(S)` : '\nTODOS OS TESTES PASSARAM');

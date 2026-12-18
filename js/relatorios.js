@@ -18,7 +18,7 @@ const Relatorios = {
     funcionarios: ['users', 'Por funcionário'],
     caixa: ['card', 'Caixa'],
     dre: ['trend', 'DRE'],
-    abc: ['chart', 'Curva ABC'],
+    abc: ['chart', 'Mais vendidos (ABC)'],
     estoque: ['package', 'Estoque baixo'],
     despesas: ['receipt', 'Despesas']
   },
@@ -32,8 +32,9 @@ const Relatorios = {
     if (!this.de) { this.de = U.today().slice(0, 8) + '01'; this.ate = U.today(); }
     const periodo = this.usaPeriodo.includes(this.aba);
     const filtros = this.usaFiltros.includes(this.aba);
+    if (!U.estoqueAtivo() && this.aba === 'estoque') this.aba = 'pendentes';
     view.innerHTML = `
-      <div class="chips mb">${Object.entries(this.abas).map(([k, [ic, l]]) => `<button class="chip ${this.aba === k ? 'active' : ''}" data-aba="${k}">${l}</button>`).join('')}</div>
+      <div class="chips mb">${Object.entries(this.abas).filter(([k]) => U.estoqueAtivo() || k !== 'estoque').map(([k, [ic, l]]) => `<button class="chip ${this.aba === k ? 'active' : ''}" data-aba="${k}">${l}</button>`).join('')}</div>
       ${periodo ? `<div class="card mb"><div class="card-b" style="padding:.8rem 1rem"><div class="row">
         <div class="tabs" style="margin:0">${[['hoje', 'Hoje'], ['semana', '7 dias'], ['mes', 'Mês'], ['mesant', 'Mês anterior']].map(([k, l]) => `<button class="tab" data-p="${k}">${l}</button>`).join('')}</div>
         <input type="date" data-de value="${this.de}" style="width:auto"><span class="muted">até</span><input type="date" data-ate value="${this.ate}" style="width:auto">
@@ -249,7 +250,7 @@ const Relatorios = {
     l.forEach((x) => { const antes = tot ? acc / tot * 100 : 0; acc += x.rec; x.part = tot ? x.rec / tot * 100 : 0; x.acum = tot ? acc / tot * 100 : 0; x.cl = antes < 80 ? 'A' : antes < 95 ? 'B' : 'C'; x.mg = x.rec - x.cmv; });
     return {
       title: 'Curva ABC por faturamento',
-      cols: [{ h: 'Classe', k: 'cl', html: (r) => UI.badge(r.cl, { A: 'success', B: 'warning', C: '' }[r.cl]) }, { h: 'Produto', k: 'nome', cls: 'b' }, { h: 'Qtd', k: 'qtd', f: 'qty', r: 1 }, { h: 'Receita', k: 'rec', f: 'money', r: 1 }, { h: 'Part.', k: 'part', f: 'pct', r: 1 }, { h: 'Acum.', k: 'acum', f: 'pct', r: 1, hs: 1 }, { h: 'CMV', k: 'cmv', f: 'money', r: 1, hs: 1 }, { h: 'Margem', k: 'mg', f: 'money', r: 1 }],
+      cols: [{ h: 'Classe', k: 'cl', html: (r) => UI.badge(r.cl, { A: 'success', B: 'warning', C: '' }[r.cl]) }, { h: 'Produto', k: 'nome', cls: 'b' }, { h: 'Qtd', k: 'qtd', f: 'qty', r: 1 }, { h: 'Receita', k: 'rec', f: 'money', r: 1 }, { h: 'Part.', k: 'part', f: 'pct', r: 1 }, { h: 'Acum.', k: 'acum', f: 'pct', r: 1, hs: 1 }].concat(U.estoqueAtivo() ? [{ h: 'CMV', k: 'cmv', f: 'money', r: 1, hs: 1 }, { h: 'Margem', k: 'mg', f: 'money', r: 1 }] : []),
       rows: l, foot: { nome: 'Total', rec: tot, cmv: l.reduce((s, x) => s + x.cmv, 0), mg: l.reduce((s, x) => s + x.mg, 0) },
       nota: 'A = itens que somam os primeiros 80% do faturamento; B = até 95%; C = restante.'
     };
