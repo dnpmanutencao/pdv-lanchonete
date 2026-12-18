@@ -1,6 +1,8 @@
 /* =========================================================================
- * app.js — Núcleo: utilitários, UI (modais/toasts), impressão térmica,
- * módulos Empresa e Estoque, roteador e inicialização.
+ * app.js — Núcleo: utilitários, ícones, componentes de UI, impressão,
+ * operações com confirmação/autorização, layout (shell), Painel, Estoque,
+ * Configurações (empresa, pagamentos, regras, usuários, backup, auditoria)
+ * e inicialização.
  * ========================================================================= */
 
 /* ------------------------------ Utilitários ------------------------------ */
@@ -19,105 +21,147 @@ const U = {
   r2: (v) => U.round(v, 2),
   money: (v) => U.num(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }),
   qty: (v) => U.num(v).toLocaleString('pt-BR', { maximumFractionDigits: 3 }),
-  uid: (p = '') => p + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase(),
+  pct: (v) => U.num(v).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + '%',
+  uid: (p = '') => p + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 8).toUpperCase(),
   shortId: (id) => String(id || '').slice(-6),
   pad: (n) => String(n).padStart(2, '0'),
-  localIso(d = new Date()) {
-    return `${d.getFullYear()}-${U.pad(d.getMonth() + 1)}-${U.pad(d.getDate())}T${U.pad(d.getHours())}:${U.pad(d.getMinutes())}:${U.pad(d.getSeconds())}`;
-  },
+  localIso(d = new Date()) { return `${d.getFullYear()}-${U.pad(d.getMonth() + 1)}-${U.pad(d.getDate())}T${U.pad(d.getHours())}:${U.pad(d.getMinutes())}:${U.pad(d.getSeconds())}`; },
   today: () => U.localIso().slice(0, 10),
-  addDays(dateStr, n) {
-    const d = new Date(String(dateStr).slice(0, 10) + 'T12:00:00');
-    d.setDate(d.getDate() + n);
-    return U.localIso(d).slice(0, 10);
-  },
+  addDays(s, n) { const d = new Date(String(s).slice(0, 10) + 'T12:00:00'); d.setDate(d.getDate() + n); return U.localIso(d).slice(0, 10); },
+  daysBetween(a, b) { return Math.round((new Date(String(b).slice(0, 10) + 'T12:00:00') - new Date(String(a).slice(0, 10) + 'T12:00:00')) / 86400000); },
   fmtDate: (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('/') : ''),
   fmtDateTime: (s) => (s ? U.fmtDate(s) + (String(s).length > 10 ? ' ' + String(s).slice(11, 16) : '') : ''),
+  relDate(s) {
+    if (!s) return '—';
+    const d = U.daysBetween(String(s).slice(0, 10), U.today());
+    if (d === 0) return 'hoje';
+    if (d === 1) return 'ontem';
+    if (d > 1 && d < 31) return `há ${d} dias`;
+    return U.fmtDate(s);
+  },
   digits: (s) => String(s ?? '').replace(/\D/g, ''),
+  fmtPhone(s) {
+    const d = U.digits(s).replace(/^55(?=\d{10,11}$)/, '');
+    if (d.length === 11) return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
+    if (d.length === 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+    return s || '';
+  },
+  fmtCpf(s) { const d = U.digits(s); return d.length === 11 ? `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}` : (s || ''); },
   stripAccents: (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, ''),
-  slug: (s) => U.stripAccents(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'arquivo',
+  norm: (s) => U.stripAccents(s).toLowerCase().trim(),
+  slug: (s) => U.norm(s).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'arquivo',
+  isTrue: (v) => v === true || String(v).toLowerCase() === 'true',
+  initials(n) { const p = String(n || '?').trim().split(/\s+/); return ((p[0] || '?')[0] + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase(); },
+  hue(s) { let h = 0; for (const c of String(s || '')) h = (h * 31 + c.charCodeAt(0)) % 360; return h; },
   waLink(phone, text) {
     let d = U.digits(phone);
     if (d && d.length <= 11) d = '55' + d;
-    return d ? `https://wa.me/${d}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`;
+    return `https://wa.me/${d}?text=${encodeURIComponent(text)}`;
+  },
+  async copy(text) {
+    try { await navigator.clipboard.writeText(text); UI.toast('Copiado.'); }
+    catch (e) { const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); UI.toast('Copiado.'); }
+  },
+  debounce(fn, ms = 200) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; },
+  fileToBase64(file) {
+    return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = () => rej(new Error('Falha ao ler arquivo.')); r.readAsDataURL(file); });
+  },
+  /** Reduz imagem (JPEG) para caber em maxPx e devolve dataURL. */
+  resizeImage(file, maxPx, quality = 0.82, type = 'image/jpeg') {
+    return new Promise((res, rej) => {
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = () => {
+        const s = Math.min(1, maxPx / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+        const ctx = c.getContext('2d');
+        if (type === 'image/jpeg') { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); }
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        res(c.toDataURL(type, quality));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Imagem inválida.')); };
+      img.src = url;
+    });
   }
 };
 
-/* ---------------------------------- UI ---------------------------------- */
+/* ------------------------------ Ícones (traço estilo Lucide) ------------------------------ */
+const ICONS = {
+  dashboard: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+  cart: '<circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/>',
+  book: '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  userPlus: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/>',
+  package: '<path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
+  chart: '<path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
+  settings: '<line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/><line x1="2" x2="6" y1="14" y2="14"/><line x1="10" x2="14" y1="8" y2="8"/><line x1="18" x2="22" y1="16" y2="16"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  minus: '<path d="M5 12h14"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  printer: '<polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/>',
+  whatsapp: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M9 10a.5.5 0 0 0 1 0V9a.5.5 0 0 0-1 0v1a5 5 0 0 0 5 5h1a.5.5 0 0 0 0-1h-1a.5.5 0 0 0 0 1"/>',
+  wallet: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+  receipt: '<path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 17.5v-11"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
+  refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  lock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  unlock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>',
+  shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+  ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
+  undo: '<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>',
+  edit: '<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
+  coffee: '<path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/><path d="M6 2v2"/>',
+  menu: '<line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/>',
+  chevron: '<path d="m9 18 6-6-6-6"/>',
+  file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
+  cash: '<rect width="20" height="12" x="2" y="6" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/>',
+  qr: '<rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/><path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/>',
+  card: '<rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/>',
+  trend: '<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>',
+  calendar: '<rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/>',
+  history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
+  tag: '<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r="1"/>',
+  database: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/>',
+  store: '<path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="M15 22v-4a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v4"/><path d="M2 7h20"/>',
+  copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+  wifiOff: '<path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/>',
+  key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>',
+  sort: '<path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="m21 8-4-4-4 4"/><path d="M17 4v16"/>',
+  phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
+  layers: '<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>'
+};
+
+/* ------------------------------ Componentes de UI ------------------------------ */
 const UI = {
-  /* Retorna Promise<{ value, data, el } | null>.
-   * actions: [{ label, value, cls, keepOpen }] — value null = cancelar.
-   * keepOpen: chama onAction(value, el) sem fechar. validate(el, value) -> msg de erro. */
-  modal({ title, body, actions = [{ label: 'Fechar', value: null }], onOpen, onAction, validate, wide }) {
-    return new Promise((resolve) => {
-      const back = document.createElement('div');
-      back.className = 'modal-backdrop';
-      back.innerHTML = `
-        <div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-label="${U.esc(title)}">
-          <div class="modal-head"><h3>${U.esc(title)}</h3><button type="button" class="icon-btn" data-x aria-label="Fechar">✕</button></div>
-          <div class="modal-body">${body || ''}</div>
-          <p class="modal-error" hidden></p>
-          <div class="modal-actions">${actions.map((a, i) => `<button type="button" class="btn ${a.cls || ''}" data-i="${i}">${U.esc(a.label)}</button>`).join('')}</div>
-        </div>`;
-      U.$('#modal-root').appendChild(back);
-      const el = back.querySelector('.modal');
-      const err = el.querySelector('.modal-error');
-      let busy = false;
-      const onKey = (e) => {
-        if (back !== U.$('#modal-root').lastElementChild) return;
-        if (e.key === 'Escape') { e.preventDefault(); close(null); }
-        if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type !== 'file') {
-          const idx = actions.findIndex((a) => (a.cls || '').includes('primary') && !a.keepOpen && a.value !== null);
-          if (idx >= 0) { e.preventDefault(); run(actions[idx]); }
-        }
-      };
-      const close = (v) => { document.removeEventListener('keydown', onKey); back.remove(); resolve(v); };
-      const run = async (a) => {
-        if (busy) return;
-        if (a.keepOpen) { if (onAction) { busy = true; try { await onAction(a.value, el); } finally { busy = false; } } return; }
-        if (a.value === null || a.value === undefined) return close(null);
-        if (validate) {
-          busy = true;
-          let msg = '';
-          try { msg = await validate(el, a.value); } catch (e) { msg = e.message; }
-          busy = false;
-          if (msg) { err.textContent = msg; err.hidden = false; return; }
-        }
-        close({ value: a.value, data: UI.formValues(el), el });
-      };
-      el.querySelector('[data-x]').addEventListener('click', () => close(null));
-      back.addEventListener('mousedown', (e) => { if (e.target === back) close(null); });
-      el.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => run(actions[+b.dataset.i])));
-      document.addEventListener('keydown', onKey);
-      if (onOpen) onOpen(el, { close });
-      const first = el.querySelector('.modal-body input:not([type=hidden]):not([readonly]), .modal-body select, .modal-body textarea:not([readonly])');
-      if (first && !el.querySelector(':focus')) setTimeout(() => first.focus(), 30);
-    });
+  icon(name, cls = '') {
+    return `<svg class="icon ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ICONS.info}</svg>`;
   },
+  hydrateIcons(root = document) { U.$$('[data-ico]', root).forEach((el) => { el.outerHTML = UI.icon(el.dataset.ico, el.dataset.cls || ''); }); },
 
-  async confirm(msg, ok = 'Confirmar') {
-    const r = await UI.modal({
-      title: 'Confirmação',
-      body: `<p class="pre">${U.esc(msg)}</p>`,
-      actions: [{ label: 'Cancelar', value: null }, { label: ok, value: true, cls: 'primary' }]
-    });
-    return !!r;
-  },
+  avatar(nome, cls = '') { return `<div class="avatar ${cls}" style="background:hsl(${U.hue(nome)} 38% 42%)">${U.esc(U.initials(nome))}</div>`; },
 
-  toast(msg, type = 'ok') {
-    const d = document.createElement('div');
-    d.className = 'toast ' + type;
-    d.textContent = msg;
-    U.$('#toast').appendChild(d);
-    setTimeout(() => d.remove(), type === 'err' ? 6000 : 3000);
-  },
+  empty(icon, title, sub = '') { return `<div class="empty">${UI.icon(icon)}<b>${U.esc(title)}</b>${sub ? `<span class="small">${sub}</span>` : ''}</div>`; },
 
-  loading(msg) {
-    const el = U.$('#loading');
-    if (msg === false) { el.hidden = true; return; }
-    el.querySelector('span').textContent = msg || 'Carregando...';
-    el.hidden = false;
+  field(label, name, value = '', attrs = '', hint = '') {
+    return `<label class="field"><span>${label}</span><input name="${name}" value="${U.esc(value)}" ${attrs}>${hint ? `<span class="hint">${hint}</span>` : ''}</label>`;
   },
+  textarea(label, name, value = '', attrs = '', hint = '') {
+    return `<label class="field"><span>${label}</span><textarea name="${name}" ${attrs}>${U.esc(value)}</textarea>${hint ? `<span class="hint">${hint}</span>` : ''}</label>`;
+  },
+  select(label, name, options, value = '', attrs = '', hint = '') {
+    return `<label class="field"><span>${label}</span><select name="${name}" ${attrs}>${options.map(([v, l]) => `<option value="${U.esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${U.esc(l)}</option>`).join('')}</select>${hint ? `<span class="hint">${hint}</span>` : ''}</label>`;
+  },
+  check(label, name, checked) { return `<label class="check"><input type="checkbox" name="${name}" ${checked ? 'checked' : ''}> ${label}</label>`; },
+  badge(text, cls = '') { return `<span class="badge ${cls}">${U.esc(text)}</span>`; },
 
   formValues(el) {
     const o = {};
@@ -130,289 +174,617 @@ const UI = {
     return o;
   },
 
-  field(label, name, value = '', attrs = '') {
-    return `<label class="field"><span>${label}</span><input name="${name}" value="${U.esc(value)}" ${attrs}></label>`;
+  /** Modal. Resolve { value, data, el } ou null (cancelado). */
+  modal({ title, icon, body, actions = [{ label: 'Fechar', value: null }], onOpen, onAction, validate, size, autofocus = true }) {
+    return new Promise((resolve) => {
+      const back = document.createElement('div');
+      back.className = 'modal-backdrop';
+      back.innerHTML = `
+        <div class="modal ${size || ''}" role="dialog" aria-modal="true" aria-label="${U.esc(title)}">
+          <div class="modal-h">${icon ? `<span class="kpi-ico" style="width:36px;height:36px">${UI.icon(icon)}</span>` : ''}<h3>${U.esc(title)}</h3>
+            <button type="button" class="btn btn-ghost btn-icon btn-sm" data-x aria-label="Fechar">${UI.icon('x')}</button></div>
+          <div class="modal-b">${body || ''}</div>
+          <div class="alert alert-danger modal-err" hidden></div>
+          ${actions.length ? `<div class="modal-f">${actions.map((a, i) => `<button type="button" class="btn ${a.cls || ''}" data-i="${i}">${a.icon ? UI.icon(a.icon) : ''}${U.esc(a.label)}</button>`).join('')}</div>` : ''}
+        </div>`;
+      U.$('#modal-root').appendChild(back);
+      const el = back.querySelector('.modal');
+      const err = el.querySelector('.modal-err');
+      let busy = false;
+      const close = (v) => { document.removeEventListener('keydown', onKey); back.remove(); resolve(v); };
+      const showErr = (m) => { err.innerHTML = UI.icon('alert') + '<span>' + U.esc(m) + '</span>'; err.hidden = false; err.scrollIntoView({ block: 'nearest' }); };
+      const run = async (a) => {
+        if (busy) return;
+        if (a.keepOpen) {
+          if (onAction) { busy = true; try { await onAction(a.value, el, { close, showErr }); } finally { busy = false; } }
+          return;
+        }
+        if (a.value === null || a.value === undefined) return close(null);
+        if (validate) {
+          busy = true;
+          let m = '';
+          try { m = await validate(el, a.value); } catch (e) { m = e.message; }
+          busy = false;
+          if (m) return showErr(m);
+        }
+        close({ value: a.value, data: UI.formValues(el), el });
+      };
+      const onKey = (e) => {
+        if (back !== U.$('#modal-root').lastElementChild) return;
+        if (e.key === 'Escape') { e.preventDefault(); close(null); }
+        if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type !== 'file') {
+          const a = actions.find((x) => (x.cls || '').includes('btn-primary') && !x.keepOpen && x.value != null);
+          if (a) { e.preventDefault(); run(a); }
+        }
+      };
+      el.querySelector('[data-x]').addEventListener('click', () => close(null));
+      back.addEventListener('mousedown', (e) => { if (e.target === back) close(null); });
+      el.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => run(actions[+b.dataset.i])));
+      document.addEventListener('keydown', onKey);
+      if (onOpen) onOpen(el, { close, showErr });
+      if (autofocus && window.matchMedia('(min-width: 761px)').matches) {
+        const f = el.querySelector('.modal-b input:not([type=hidden]):not([readonly]):not([type=checkbox]), .modal-b select, .modal-b textarea:not([readonly])');
+        if (f && !el.contains(document.activeElement)) setTimeout(() => f.focus(), 40);
+      }
+    });
   },
 
-  select(label, name, options, value = '', attrs = '') {
-    return `<label class="field"><span>${label}</span><select name="${name}" ${attrs}>${options.map(([v, l]) => `<option value="${U.esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${U.esc(l)}</option>`).join('')}</select></label>`;
+  async confirm(msg, ok = 'Confirmar', danger = false) {
+    const r = await UI.modal({
+      title: 'Confirmação', icon: danger ? 'alert' : 'info',
+      body: `<p class="pre">${U.esc(msg)}</p>`,
+      actions: [{ label: 'Cancelar', value: null }, { label: ok, value: true, cls: danger ? 'btn-danger' : 'btn-primary' }]
+    });
+    return !!r;
+  },
+
+  async motivo(title, descricao = '') {
+    const r = await UI.modal({
+      title, icon: 'history',
+      body: `${descricao ? `<p class="text-2">${descricao}</p>` : ''}${UI.textarea('Motivo (fica registrado no histórico)', 'motivo', '', 'rows="3" maxlength="300"')}`,
+      actions: [{ label: 'Voltar', value: null }, { label: 'Confirmar', value: 'ok', cls: 'btn-primary' }],
+      validate(el) { return el.querySelector('[name=motivo]').value.trim().length < 5 ? 'Descreva o motivo (mínimo 5 caracteres).' : ''; }
+    });
+    return r ? r.data.motivo.trim() : null;
+  },
+
+  async pin(err) {
+    const motivos = (err && err.extra && err.extra.motivos) || [];
+    const r = await UI.modal({
+      title: 'Autorização do administrador', icon: 'key',
+      body: `
+        ${motivos.length ? `<div class="alert alert-warning">${UI.icon('alert')}<div>${motivos.map((m) => U.esc(m)).join('<br>')}</div></div>` : ''}
+        ${err && err.codigo === 'AUTORIZAR' && /inválido|tentativas/i.test(err.message) ? `<div class="alert alert-danger">${UI.icon('x')}<span>${U.esc(err.message)}</span></div>` : ''}
+        <p class="text-2">Peça para um administrador digitar o PIN dele. A autorização fica registrada no histórico.</p>
+        <label class="field"><span>PIN do administrador</span><input name="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="8" class="pin-input"></label>`,
+      actions: [{ label: 'Cancelar', value: null }, { label: 'Autorizar', value: 'ok', cls: 'btn-primary', icon: 'key' }],
+      validate(el) { return /^\d{4,8}$/.test(el.querySelector('[name=pin]').value) ? '' : 'Digite o PIN (4 a 8 números).'; }
+    });
+    return r ? r.data.pin : null;
+  },
+
+  toast(msg, type = 'ok') {
+    const d = document.createElement('div');
+    d.className = 'toast ' + type;
+    d.innerHTML = UI.icon(type === 'err' ? 'alert' : type === 'warn' ? 'wifiOff' : 'check') + '<span>' + U.esc(msg) + '</span>';
+    U.$('#toast').appendChild(d);
+    setTimeout(() => d.remove(), type === 'ok' ? 3200 : 6500);
+  },
+
+  loading(msg) {
+    const el = U.$('#loading');
+    if (msg === false) { el.hidden = true; return; }
+    el.querySelector('span').textContent = msg || 'Carregando…';
+    el.hidden = false;
   }
 };
 
-/* -------------------------- Impressão térmica -------------------------- */
+/* ------------------------------ Operações no servidor ------------------------------ */
+const Ops = {
+  /** Executa ação tratando confirmações (CONFIRMAR) e autorização por PIN (AUTORIZAR).
+   *  Retorna o resultado, { queued } (sem internet, na fila) ou null (cancelado/erro). */
+  async run(action, payload = {}, opts = {}) {
+    const idem = opts.idem || (['registrarVenda', 'registrarPagamento'].includes(action) ? U.uid('K') : '');
+    const p = { ...payload };
+    for (let round = 0; round < 6; round++) {
+      if (opts.loading !== false) UI.loading(opts.loading || 'Salvando…');
+      try {
+        const j = await Api.call(action, p, { idem, queue: opts.queue, descricao: opts.descricao });
+        UI.loading(false);
+        if (opts.ok) UI.toast(opts.ok);
+        return j;
+      } catch (e) {
+        UI.loading(false);
+        if (e.queued) {
+          UI.toast('Sem conexão: a operação foi guardada e será enviada sozinha. Não lance de novo.', 'warn');
+          App.updateStatus();
+          return { queued: true, idem };
+        }
+        if (e.codigo === 'CONFIRMAR') {
+          if (!(await Ops.confirmar(e))) return null;
+          const t = e.extra && e.extra.tipo;
+          if (t === 'estoque') p.confirmarEstoque = true;
+          else if (t === 'duplicado') p.confirmarDuplicado = true;
+          else p.confirmarExcecao = true;
+          continue;
+        }
+        if (e.codigo === 'AUTORIZAR') {
+          const pin = await UI.pin(e);
+          if (!pin) return null;
+          p.autorizacao = { pin };
+          continue;
+        }
+        if (e.codigo === 'SESSAO') return null;
+        if (!opts.silent) UI.toast(e.message, 'err');
+        return null;
+      }
+    }
+    return null;
+  },
+
+  async confirmar(e) {
+    const ex = e.extra || {};
+    let body = `<div class="alert alert-warning">${UI.icon('alert')}<span class="pre">${U.esc(e.message)}</span></div>`;
+    if (ex.lista && ex.lista.length) {
+      body += `<p class="b">Cadastros parecidos:</p><div class="select-list">${ex.lista.map((c) => `
+        <div class="list-item">${UI.avatar(c.nome)}<div class="li-main"><div class="li-title">${U.esc(c.nome)}${c.apelido ? ` <span class="muted">“${U.esc(c.apelido)}”</span>` : ''}${U.isTrue(c.ativo) ? '' : UI.badge('inativo')}</div>
+        <div class="li-sub">${U.esc(U.fmtPhone(c.telefone) || 'sem telefone')}</div></div></div>`).join('')}</div>`;
+    } else if (ex.motivos && ex.motivos.length) {
+      body += `<ul class="small">${ex.motivos.map((m) => `<li>${U.esc(m)}</li>`).join('')}</ul>`;
+    }
+    const label = ex.tipo === 'duplicado' && ex.lista ? 'Cadastrar mesmo assim' : ex.tipo === 'duplicado' ? 'Sim, é outro pagamento' : 'Continuar mesmo assim';
+    const r = await UI.modal({ title: 'Confirme para continuar', icon: 'alert', body, actions: [{ label: 'Voltar', value: null }, { label, value: 'ok', cls: 'btn-primary' }] });
+    return !!r;
+  }
+};
+
+/* ------------------------------ Impressão ------------------------------ */
 const Printer = {
-  print(html) {
-    const w = String(App.empresa().cupomLargura) === '58' ? '58' : '80';
-    document.body.classList.remove('paper-58', 'paper-80');
-    document.body.classList.add('paper-' + w);
+  _page(css) {
     let st = U.$('#page-style');
     if (!st) { st = document.createElement('style'); st.id = 'page-style'; document.head.appendChild(st); }
-    st.textContent = `@media print { @page { size: ${w}mm auto; margin: 0; } }`;
+    st.textContent = `@media print { @page { ${css} } }`;
+  },
+  _go(html) {
     const area = U.$('#print-area');
-    area.innerHTML = `<div class="cupom">${html}<div class="c-feed"></div></div>`;
+    area.innerHTML = html;
     const imgs = U.$$('img', area);
-    Promise.all(imgs.map((i) => (i.complete ? 1 : new Promise((r) => { i.onload = r; i.onerror = r; }))))
-      .then(() => setTimeout(() => window.print(), 80));
+    Promise.all(imgs.map((i) => (i.complete ? 1 : new Promise((r) => { i.onload = r; i.onerror = r; })))).then(() => setTimeout(() => window.print(), 80));
+  },
+  cupom(html) {
+    const w = String(Store.config.cupomLargura) === '58' ? '58' : '80';
+    document.body.classList.remove('paper-58', 'paper-80');
+    document.body.classList.add('paper-' + w);
+    this._page(`size: ${w}mm auto; margin: 0;`);
+    this._go(`<div class="cupom">${html}<div class="c-feed"></div></div>`);
+  },
+  a4(titulo, html, subtitulo = '') {
+    const e = Store.config;
+    this._page('size: A4; margin: 12mm;');
+    this._go(`<div class="a4">
+      <div class="a4-head"><div><h1>${U.esc(titulo)}</h1><div>${U.esc(subtitulo)}</div></div>
+        <div class="r">${e.logo ? `<img src="${e.logo}" alt=""><br>` : ''}<b>${U.esc(e.fantasia || e.nome || '')}</b>${e.cnpj ? `<br>CNPJ/CPF ${U.esc(e.cnpj)}` : ''}${e.telefone ? `<br>${U.esc(e.telefone)}` : ''}</div></div>
+      ${html}
+      <div class="a4-foot">Gerado em ${U.fmtDateTime(U.localIso())} por ${U.esc(Store.usuarioNome(Auth.user() && Auth.user().email))} — ${U.esc(e.fantasia || e.nome || '')}</div>
+    </div>`);
   },
   header() {
-    const e = App.empresa();
+    const e = Store.config;
     return `<div class="c-center">
-      ${App.logoUrl ? `<img class="c-logo" src="${App.logoUrl}" alt="">` : ''}
-      <div class="c-title">${U.esc(e.fantasia || e.nome)}</div>
-      ${e.fantasia && e.nome !== e.fantasia ? `<div class="c-small">${U.esc(e.nome)}</div>` : ''}
+      ${e.logo ? `<img class="c-logo" src="${e.logo}" alt="">` : ''}
+      <div class="c-title">${U.esc(e.fantasia || e.nome || '')}</div>
+      ${e.fantasia && e.nome && e.nome !== e.fantasia ? `<div class="c-small">${U.esc(e.nome)}</div>` : ''}
       ${e.cnpj ? `<div class="c-small">CNPJ/CPF: ${U.esc(e.cnpj)}</div>` : ''}
       ${e.endereco ? `<div class="c-small">${U.esc(e.endereco)}${e.cidade ? ' - ' + U.esc(e.cidade) : ''}</div>` : ''}
       ${e.telefone ? `<div class="c-small">Tel/WhatsApp: ${U.esc(e.telefone)}</div>` : ''}
     </div><div class="c-sep"></div>`;
   },
-  row(l, r) { return `<div class="c-row"><span>${l}</span><span>${r}</span></div>`; }
+  row(l, r) { return `<div class="c-row"><span>${l}</span><span>${r}</span></div>`; },
+  footer() { return `<div class="c-sep"></div><div class="c-center c-small">Emitido em ${U.fmtDateTime(U.localIso())}<br>por ${U.esc(Store.usuarioNome(Auth.user() && Auth.user().email))}</div>`; }
 };
 
-/* --------------------------------- App --------------------------------- */
+/* ------------------------------ Shell / navegação ------------------------------ */
 const App = {
-  user: null,
-  logoUrl: '',
-
-  empresa() {
-    const o = { ...window.APP_CONFIG.EMPRESA_DEFAULTS };
-    Db.data.Empresa.forEach((r) => { if (r.chave) o[r.chave] = r.valor; });
-    return o;
+  current: '',
+  routes: {
+    painel: { title: 'Painel', icon: 'dashboard', group: 'Operação', render: (v) => Painel.render(v) },
+    vender: { title: 'Vender', icon: 'cart', group: 'Operação', render: (v) => Pdv.render(v) },
+    fiados: { title: 'Fiados e clientes', short: 'Fiados', icon: 'book', group: 'Operação', render: (v) => Fiados.render(v) },
+    estoque: { title: 'Produtos e estoque', short: 'Produtos', icon: 'package', group: 'Gestão', admin: true, render: (v) => Estoque.render(v) },
+    relatorios: { title: 'Relatórios', icon: 'chart', group: 'Gestão', admin: true, render: (v) => Relatorios.render(v) },
+    config: { title: 'Configurações', short: 'Ajustes', icon: 'settings', group: 'Gestão', admin: true, render: (v) => Config.render(v) }
   },
 
-  async saveEmpresa(obj) {
-    Db.data.Empresa = Object.entries(obj).map(([chave, valor]) => ({ chave, valor: valor ?? '' }));
-    await Db.save('Empresa');
-    this.applyBrand();
-  },
-
-  async persist(tables, okMsg) {
-    UI.loading('Salvando na planilha...');
-    try {
-      await Db.save(...tables);
-      if (okMsg) UI.toast(okMsg);
-      return true;
-    } catch (e) {
-      UI.toast('Erro ao salvar: ' + e.message, 'err');
-      return false;
-    } finally {
-      UI.loading(false);
-    }
-  },
-
-  async loadLogo() {
-    const id = this.empresa().logoFileId;
-    this.logoUrl = '';
-    if (id) {
-      try { this.logoUrl = await GoogleApi.fileDataUrl(id); }
-      catch (e) { console.warn('Logo indisponível:', e.message); }
-    }
-    this.applyBrand();
-  },
+  allowed(r) { const x = this.routes[r]; return x && (!x.admin || Store.isAdmin()); },
 
   applyBrand() {
-    const e = this.empresa();
-    U.$('#brand-name').textContent = e.fantasia || e.nome || window.APP_CONFIG.APP_NAME;
-    const img = U.$('#brand-logo');
-    img.hidden = !this.logoUrl;
-    if (this.logoUrl) img.src = this.logoUrl;
-    document.title = `${e.fantasia || e.nome} — PDV`;
+    const e = Store.config;
+    const cor = /^#[0-9a-f]{6}$/i.test(e.corPrimaria || '') ? e.corPrimaria : '#6b3f26';
+    document.documentElement.style.setProperty('--brand', cor);
+    const nome = e.fantasia || e.nome || window.APP_CONFIG.APP_NAME;
+    U.$('#sb-name').textContent = nome;
+    U.$('#sb-logo').innerHTML = e.logo ? `<img src="${e.logo}" alt="">` : UI.icon('coffee');
+    document.title = nome + ' — PDV + Fiados';
+    try { localStorage.setItem('pdv_brand', JSON.stringify({ nome, cor, logo: (e.logo || '').length < 48000 ? e.logo : '' })); } catch (x) { /* cota */ }
+  },
+
+  renderNav() {
+    const groups = {};
+    Object.entries(this.routes).forEach(([k, r]) => { if (this.allowed(k)) (groups[r.group] = groups[r.group] || []).push([k, r]); });
+    const venc = Fiados.contarVencidos();
+    U.$('#nav').innerHTML = Object.entries(groups).map(([g, items]) => `<div class="sb-group">${g}</div>` + items.map(([k, r]) =>
+      `<a href="#/${k}" class="sb-link ${this.current === k ? 'active' : ''}" data-route="${k}">${UI.icon(r.icon)}<span>${r.title}</span>${k === 'fiados' && venc ? `<span class="count">${venc}</span>` : ''}</a>`).join('')).join('');
+    const bottom = ['painel', 'vender', 'fiados', Store.isAdmin() ? 'relatorios' : null].filter(Boolean);
+    U.$('#bottombar').innerHTML = bottom.map((k) => `<a href="#/${k}" class="${this.current === k ? 'active' : ''}">${UI.icon(this.routes[k].icon)}<span>${this.routes[k].short || this.routes[k].title}</span></a>`).join('') +
+      `<a href="#" data-more>${UI.icon('menu')}<span>Mais</span></a>`;
+    const more = U.$('[data-more]', U.$('#bottombar'));
+    more.addEventListener('click', (e) => { e.preventDefault(); this.toggleMenu(true); });
+    if (bottom.length === 3) U.$('#bottombar').style.gridTemplateColumns = 'repeat(4, 1fr)';
+    else U.$('#bottombar').style.gridTemplateColumns = '';
+  },
+
+  renderUser() {
+    const u = Auth.user() || {};
+    U.$('#sb-avatar').outerHTML = `<div class="avatar" id="sb-avatar" style="background:hsl(${U.hue(u.nome || u.email)} 38% 42%)">${U.esc(U.initials(u.nome || u.email))}</div>`;
+    U.$('#sb-user').textContent = u.nome || u.email || '';
+    U.$('#sb-role').textContent = u.perfil === 'admin' ? 'Administrador' : 'Funcionário';
+  },
+
+  toggleMenu(open) {
+    U.$('#sidebar').classList.toggle('open', open);
+    U.$('#sb-overlay').hidden = !open;
+  },
+
+  setActions(html, bind) {
+    const el = U.$('#page-actions');
+    el.innerHTML = html || '';
+    if (bind) bind(el);
+  },
+
+  go() {
+    let r = (location.hash || '').replace(/^#\/?/, '').split('?')[0] || 'painel';
+    if (!this.allowed(r)) r = 'painel';
+    this.current = r;
+    this.toggleMenu(false);
+    const route = this.routes[r];
+    U.$('#page-title').textContent = route.title;
+    U.$('#page-sub').textContent = '';
+    this.setActions('');
+    this.renderNav();
+    const v = U.$('#view');
+    v.innerHTML = '';
+    window.scrollTo(0, 0);
+    try { route.render(v); }
+    catch (e) { console.error(e); v.innerHTML = `<div class="alert alert-danger">${UI.icon('alert')}<span>${U.esc(e.message)}</span></div>`; }
+  },
+
+  refresh() { if (!U.$('#app').hidden && !U.$('#modal-root').children.length) this.go(); else this.renderNav(); },
+
+  updateStatus() {
+    const pill = U.$('#status-pill');
+    const pend = Api.outbox();
+    pill.classList.toggle('off', !Api.online);
+    pill.classList.toggle('pend', pend.length > 0);
+    U.$('#status-text').textContent = pend.length ? `${pend.length} pendente${pend.length > 1 ? 's' : ''}` : (Api.online ? 'Online' : 'Sem conexão');
+  },
+
+  async pendencias() {
+    const list = Api.outbox();
+    const r = await UI.modal({
+      title: 'Conexão e pendências', icon: Api.online ? 'check' : 'wifiOff',
+      body: `
+        <p class="text-2">O sistema precisa de internet para gravar. Se a conexão cair no meio de um lançamento, ele fica guardado aqui com uma chave única e é reenviado automaticamente — o servidor nunca grava a mesma operação duas vezes.</p>
+        ${list.length ? `<div class="select-list">${list.map((o) => `
+          <div class="list-item"><div class="li-main"><div class="li-title">${U.esc(o.descricao)}</div>
+          <div class="li-sub">${U.fmtDateTime(U.localIso(new Date(o.criadoEm)))}${o.erro ? ' · <span class="neg">' + U.esc(o.erro) + '</span>' : ' · aguardando envio'}</div></div>
+          <button class="btn btn-sm btn-danger" data-del="${U.esc(o.idem)}">Descartar</button></div>`).join('')}</div>`
+          : UI.empty('check', 'Nenhuma pendência', 'Tudo foi gravado no servidor.')}`,
+      actions: [{ label: 'Fechar', value: null }, ...(list.length ? [{ label: 'Enviar agora', value: 'flush', cls: 'btn-primary', icon: 'refresh', keepOpen: true }] : [])],
+      onOpen(el, { close }) {
+        U.$$('[data-del]', el).forEach((b) => b.addEventListener('click', async () => {
+          if (!(await UI.confirm('Descartar esta operação? Ela NÃO será gravada. Use só se ela já foi lançada de outra forma.', 'Descartar', true))) return;
+          Api.discard(b.dataset.del); App.updateStatus(); close(null); App.pendencias();
+        }));
+      },
+      async onAction(v, el, { close }) { UI.loading('Enviando…'); await Api.flush(); UI.loading(false); App.updateStatus(); close(null); if (Api.outbox().length) App.pendencias(); }
+    });
+    return r;
+  },
+
+  start() {
+    U.$('#login').hidden = true;
+    U.$('#app').hidden = false;
+    this.applyBrand();
+    this.renderUser();
+    this.updateStatus();
+    Activity.start(() => App.lock('Sessão bloqueada por inatividade. Entre novamente.'));
+    Api.flush().then(() => this.updateStatus());
+    this.go();
+  },
+
+  lock(msg) {
+    Activity.stop();
+    Auth.clear();
+    U.$('#modal-root').innerHTML = '';
+    UI.loading(false);
+    this.showLogin(msg);
+  },
+
+  async logout() {
+    if (!(await UI.confirm('Sair do sistema neste aparelho?', 'Sair'))) return;
+    try { await Api.call('logout', {}, { tries: 1 }); } catch (e) { /* ignora */ }
+    Auth.googleSignOut();
+    this.lock('');
+  },
+
+  showLogin(msg) {
+    U.$('#app').hidden = true;
+    U.$('#login').hidden = false;
+    let brand = {};
+    try { brand = JSON.parse(localStorage.getItem('pdv_brand') || '{}'); } catch (e) { /* ignora */ }
+    if (brand.cor) document.documentElement.style.setProperty('--brand', brand.cor);
+    U.$('#login-name').textContent = brand.nome || window.APP_CONFIG.APP_NAME;
+    U.$('#login-logo').innerHTML = brand.logo ? `<img src="${brand.logo}" alt="">` : '';
+    const err = U.$('#login-error');
+    err.hidden = !msg;
+    err.innerHTML = msg ? UI.icon('alert') + '<span>' + U.esc(msg) + '</span>' : '';
+    const hasBackend = !!Auth.backendUrl();
+    U.$('#backend-box').hidden = hasBackend;
+    U.$('#gbtn').hidden = !hasBackend;
+    U.$('#backend-change').parentElement.hidden = Auth.backendFixed();
+    if (hasBackend) {
+      Auth.renderButton(U.$('#gbtn'), (cred) => this.onCredential(cred)).catch((e) => { err.hidden = false; err.textContent = e.message; });
+    }
+  },
+
+  async onCredential(cred) {
+    UI.loading('Entrando…');
+    try {
+      const j = await Api.login(cred);
+      Auth.save({ token: j.token, user: j.user, sessaoMinutos: j.sessaoMinutos });
+      Store.load(j.data);
+      this.start();
+      UI.toast(`Olá, ${(j.user.nome || '').split(' ')[0] || 'bem-vindo'}!`);
+    } catch (e) {
+      this.showLogin(e.message);
+    } finally { UI.loading(false); }
   }
 };
 
-/* ------------------------------- Estoque ------------------------------- */
+/* ------------------------------ Painel ------------------------------ */
+const Painel = {
+  ordem: 'divida',
+  render(view) {
+    const hoje = U.today();
+    const u = Auth.user() || {};
+    const vendasHoje = Store.data.Vendas.filter((v) => v.status !== 'CANCELADA' && String(v.data).slice(0, 10) === hoje);
+    const fiadoHoje = vendasHoje.filter((v) => v.forma === 'fiado').reduce((s, v) => s + U.num(v.total), 0);
+    const avistaHoje = vendasHoje.filter((v) => v.forma !== 'fiado').reduce((s, v) => s + U.num(v.total), 0);
+    const recebHoje = Store.data.Pagamentos.filter((p) => p.status !== 'ESTORNADO' && String(p.data).slice(0, 10) === hoje).reduce((s, p) => s + U.num(p.valor), 0);
+    const resumo = Fiados.resumos();
+    const devedores = resumo.filter((r) => r.saldo > 0.004);
+    const aReceber = devedores.reduce((s, r) => s + r.saldo, 0);
+    const vencidos = resumo.filter((r) => r.vencido > 0).sort((a, b) => b.diasVencido - a.diasVencido);
+    const proximos = resumo.filter((r) => !r.vencido && r.proxVenc && U.daysBetween(hoje, r.proxVenc) <= 7).sort((a, b) => a.proxVenc.localeCompare(b.proxVenc));
+    const hora = new Date().getHours();
+    U.$('#page-sub').textContent = `${hora < 12 ? 'Bom dia' : hora < 18 ? 'Boa tarde' : 'Boa noite'}, ${(u.nome || '').split(' ')[0]} · ${new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}`;
+    App.setActions(`<button class="btn btn-primary hide-sm" data-a="fiado">${UI.icon('book')}Lançar fiado</button>`, (el) => {
+      U.$('[data-a=fiado]', el).addEventListener('click', () => Pdv.iniciarFiado());
+    });
+    const pend = Api.outbox().length;
+    view.innerHTML = `
+      ${pend ? `<div class="alert alert-warning">${UI.icon('wifiOff')}<span>${pend} operação(ões) aguardando conexão para gravar. <a href="#" data-pend>Ver pendências</a></span></div>` : ''}
+      <div class="kpis">
+        ${this.kpi('wallet', 'Total a receber', U.money(aReceber), `${devedores.length} cliente(s) com dívida`)}
+        ${this.kpi('alert', 'Vencido', U.money(vencidos.reduce((s, r) => s + r.vencido, 0)), `${vencidos.length} cliente(s)`, 'red')}
+        ${this.kpi('book', 'Fiados de hoje', U.money(fiadoHoje), `${vendasHoje.filter((v) => v.forma === 'fiado').length} lançamento(s)`, 'amber')}
+        ${this.kpi('cash', 'Recebido hoje', U.money(recebHoje), 'pagamentos de fiado', 'green')}
+        ${this.kpi('cart', 'Vendas à vista hoje', U.money(avistaHoje), `${vendasHoje.filter((v) => v.forma !== 'fiado').length} venda(s)`, 'blue')}
+      </div>
+      <div class="row mb show-sm">
+        <button class="btn btn-primary btn-lg grow" data-a="fiado">${UI.icon('book')}Lançar fiado</button>
+        <button class="btn btn-lg grow" data-a="receber">${UI.icon('wallet')}Receber</button>
+      </div>
+      <div class="layout-2">
+        <div>
+          <div class="card">
+            <div class="card-h"><h3>${UI.icon('users')} Clientes com saldo</h3>
+              <div class="row">
+                <select data-ordem style="min-height:34px;width:auto;padding:.3rem .6rem">
+                  <option value="divida">Maior dívida</option><option value="semPagar">Mais tempo sem pagar</option><option value="nome">Nome</option>
+                </select>
+                <a class="btn btn-sm btn-ghost" href="#/fiados">Ver todos ${UI.icon('chevron', 'sm')}</a>
+              </div></div>
+            <div class="card-b flush" data-lista></div>
+          </div>
+        </div>
+        <div>
+          <div class="card">
+            <div class="card-h"><h3>${UI.icon('alert')} Vencidos</h3>${UI.badge(String(vencidos.length), vencidos.length ? 'danger' : '')}</div>
+            <div class="card-b flush">${vencidos.length ? vencidos.slice(0, 8).map((r) => this.mini(r, `<span class="neg b">${U.money(r.vencido)}</span><div class="xs muted">${r.diasVencido} dia(s) de atraso</div>`)).join('') : UI.empty('check', 'Nada vencido', 'Nenhuma conta passou do vencimento.')}</div>
+          </div>
+          <div class="card">
+            <div class="card-h"><h3>${UI.icon('calendar')} Vencem em 7 dias</h3>${UI.badge(String(proximos.length), proximos.length ? 'warning' : '')}</div>
+            <div class="card-b flush">${proximos.length ? proximos.slice(0, 8).map((r) => this.mini(r, `<b>${U.money(r.saldo)}</b><div class="xs muted">vence ${U.fmtDate(r.proxVenc)}</div>`)).join('') : UI.empty('calendar', 'Sem vencimentos próximos')}</div>
+          </div>
+          <div class="card">
+            <div class="card-h"><h3>${UI.icon('history')} Últimos lançamentos</h3></div>
+            <div class="card-b flush">${this.ultimos()}</div>
+          </div>
+        </div>
+      </div>`;
+    const sel = U.$('[data-ordem]', view);
+    sel.value = this.ordem;
+    sel.addEventListener('change', () => { this.ordem = sel.value; this.lista(view, devedores); });
+    this.lista(view, devedores);
+    U.$$('[data-a=fiado]', view).forEach((b) => b.addEventListener('click', () => Pdv.iniciarFiado()));
+    U.$$('[data-a=receber]', view).forEach((b) => b.addEventListener('click', async () => { const id = await Fiados.escolherCliente({ titulo: 'Receber pagamento de…', soDevedores: true }); if (id) Fiados.receber(Fiados.cliente(id)); }));
+    U.$$('[data-cli]', view).forEach((el) => el.addEventListener('click', () => Fiados.abrir(el.dataset.cli)));
+    const pl = U.$('[data-pend]', view);
+    if (pl) pl.addEventListener('click', (e) => { e.preventDefault(); App.pendencias(); });
+  },
+  kpi(icon, label, value, sub, color = '') {
+    return `<div class="kpi"><div class="kpi-ico ${color}">${UI.icon(icon)}</div><div><div class="kpi-label">${label}</div><div class="kpi-value">${value}</div><div class="kpi-sub">${sub}</div></div></div>`;
+  },
+  mini(r, end) {
+    return `<div class="list-item" data-cli="${U.esc(r.cliente.id)}">${UI.avatar(r.cliente.nome)}<div class="li-main"><div class="li-title">${U.esc(Fiados.nomeExib(r.cliente))}</div><div class="li-sub">${U.esc(U.fmtPhone(r.cliente.telefone) || 'sem telefone')}</div></div><div class="li-end">${end}</div></div>`;
+  },
+  lista(view, devedores) {
+    const l = devedores.slice();
+    if (this.ordem === 'nome') l.sort((a, b) => a.cliente.nome.localeCompare(b.cliente.nome, 'pt-BR'));
+    else if (this.ordem === 'semPagar') l.sort((a, b) => b.diasSemPagar - a.diasSemPagar);
+    else l.sort((a, b) => b.saldo - a.saldo);
+    const el = U.$('[data-lista]', view);
+    el.innerHTML = l.length ? `<div class="table-wrap"><table class="table">
+      <thead><tr><th>Cliente</th><th class="hide-sm">Telefone</th><th class="r">Saldo</th><th class="hide-sm">Última compra</th><th class="hide-sm">Último pagamento</th><th class="hide-sm">Situação</th></tr></thead>
+      <tbody>${l.slice(0, 15).map((r) => `<tr class="clickable" data-cli="${U.esc(r.cliente.id)}">
+        <td><div class="row" style="flex-wrap:nowrap">${UI.avatar(r.cliente.nome)}<div><b>${U.esc(r.cliente.nome)}</b>${r.cliente.apelido ? `<div class="xs muted">“${U.esc(r.cliente.apelido)}”</div>` : ''}<div class="show-sm" style="margin-top:.2rem">${Fiados.badgeSituacao(r)}</div></div></div></td>
+        <td class="hide-sm nowrap">${U.esc(U.fmtPhone(r.cliente.telefone))}</td>
+        <td class="r b nowrap">${U.money(r.saldo)}</td>
+        <td class="hide-sm nowrap">${U.relDate(r.ultimaCompra)}</td>
+        <td class="hide-sm nowrap">${r.ultimoPagamento ? U.relDate(r.ultimoPagamento) : '<span class="muted">nunca</span>'}</td>
+        <td class="hide-sm">${Fiados.badgeSituacao(r)}</td></tr>`).join('')}</tbody></table></div>`
+      : UI.empty('check', 'Nenhum cliente devendo', 'Quando houver fiados em aberto, eles aparecem aqui.');
+    U.$$('[data-cli]', el).forEach((x) => x.addEventListener('click', () => Fiados.abrir(x.dataset.cli)));
+  },
+  ultimos() {
+    const movs = [
+      ...Store.data.Vendas.filter((v) => v.forma === 'fiado').map((v) => ({ t: 'v', d: v.data, o: v })),
+      ...Store.data.Pagamentos.map((p) => ({ t: 'p', d: p.data, o: p }))
+    ].sort((a, b) => String(b.d).localeCompare(String(a.d))).slice(0, 6);
+    if (!movs.length) return UI.empty('history', 'Sem movimentações ainda');
+    return movs.map((m) => {
+      const c = Fiados.cliente(m.o.clienteId);
+      const canc = m.o.status === 'CANCELADA' || m.o.status === 'ESTORNADO';
+      return `<div class="list-item" data-cli="${U.esc(m.o.clienteId)}">
+        <div class="tl-ico ${canc ? 'void' : m.t === 'v' ? 'debit' : 'credit'}">${UI.icon(m.t === 'v' ? 'book' : 'wallet', 'sm')}</div>
+        <div class="li-main"><div class="li-title">${U.esc(c ? Fiados.nomeExib(c) : '—')}</div><div class="li-sub">${m.t === 'v' ? 'Fiado' : 'Pagamento'} · ${U.fmtDateTime(m.d)} · ${U.esc(Store.usuarioNome(m.o.operador))}</div></div>
+        <div class="li-end ${canc ? 'strike' : m.t === 'v' ? '' : 'pos'}"><b>${m.t === 'p' ? '−' : ''}${U.money(m.t === 'v' ? m.o.total : m.o.valor)}</b></div></div>`;
+    }).join('');
+  }
+};
+
+/* ------------------------------ Estoque (admin) ------------------------------ */
 const Estoque = {
   aba: 'produtos',
   filtro: '',
   view: null,
-
-  produto(id) { return Db.data.Produtos.find((p) => String(p.id) === String(id)) || null; },
-  insumo(id) { return Db.data.Insumos.find((i) => String(i.id) === String(id)) || null; },
-  ficha(produtoId) { return Db.data.Fichas.filter((f) => String(f.produtoId) === String(produtoId)); },
-
+  produto(id) { return Store.data.Produtos.find((p) => String(p.id) === String(id)) || null; },
+  insumo(id) { return Store.data.Insumos.find((i) => String(i.id) === String(id)) || null; },
+  ficha(pid) { return Store.data.Fichas.filter((f) => String(f.produtoId) === String(pid)); },
   convert(q, from, to) {
     const UN = window.APP_CONFIG.UNITS;
-    const A = UN[from];
-    const B = UN[to];
-    if (!A || !B || A.base !== B.base) throw new Error(`Unidades incompatíveis na ficha técnica: ${from} → ${to}`);
-    return U.num(q) * A.f / B.f;
+    if (!UN[from] || !UN[to] || UN[from].base !== UN[to].base) throw new Error(`Unidades incompatíveis: ${from} → ${to}`);
+    return U.num(q) * UN[from].f / UN[to].f;
   },
-
-  unidadesCompativeis(un) {
-    const UN = window.APP_CONFIG.UNITS;
-    const base = UN[un] ? UN[un].base : un;
-    return Object.keys(UN).filter((k) => UN[k].base === base);
-  },
-
+  compat(un) { const UN = window.APP_CONFIG.UNITS; const b = UN[un] ? UN[un].base : un; return Object.keys(UN).filter((k) => UN[k].base === b); },
   custoUnitario(p) {
     if (!p) return 0;
     if (p.tipo !== 'fabricado') return U.num(p.custo);
     return this.ficha(p.id).reduce((s, f) => {
       const i = this.insumo(f.insumoId);
       if (!i) return s;
-      try { return s + U.num(i.custo) * this.convert(f.quantidade, f.unidade, i.unidade); }
-      catch (e) { return s; }
+      try { return s + U.num(i.custo) * this.convert(f.quantidade, f.unidade, i.unidade); } catch (e) { return s; }
     }, 0);
-  },
-
-  /* Calcula necessidades de estoque para um carrinho [{produtoId, quantidade}] */
-  necessidades(itens) {
-    const prods = new Map();
-    const ins = new Map();
-    itens.forEach((it) => {
-      const p = this.produto(it.produtoId);
-      if (!p) return;
-      if (p.tipo === 'fabricado') {
-        this.ficha(p.id).forEach((f) => {
-          const i = this.insumo(f.insumoId);
-          if (!i) return;
-          const q = this.convert(f.quantidade, f.unidade, i.unidade) * U.num(it.quantidade);
-          ins.set(i.id, (ins.get(i.id) || 0) + q);
-        });
-      } else {
-        prods.set(p.id, (prods.get(p.id) || 0) + U.num(it.quantidade));
-      }
-    });
-    return { prods, ins };
-  },
-
-  verificar(itens) {
-    const { prods, ins } = this.necessidades(itens);
-    const faltas = [];
-    prods.forEach((q, id) => {
-      const p = this.produto(id);
-      if (U.num(p.estoque) < q - 1e-9) faltas.push(`• ${p.nome}: precisa ${U.qty(q)} ${p.unidade}, há ${U.qty(p.estoque)}`);
-    });
-    ins.forEach((q, id) => {
-      const i = this.insumo(id);
-      if (U.num(i.estoque) < q - 1e-9) faltas.push(`• Insumo ${i.nome}: precisa ${U.qty(q)} ${i.unidade}, há ${U.qty(i.estoque)}`);
-    });
-    return faltas;
-  },
-
-  baixar(itens) {
-    const { prods, ins } = this.necessidades(itens);
-    prods.forEach((q, id) => { const p = this.produto(id); p.estoque = U.round(U.num(p.estoque) - q, 4); });
-    ins.forEach((q, id) => { const i = this.insumo(id); i.estoque = U.round(U.num(i.estoque) - q, 4); });
   },
 
   render(view) {
     this.view = view;
+    App.setActions(`<button class="btn btn-primary" data-np>${UI.icon('plus')}<span class="hide-sm">Produto</span></button><button class="btn" data-ni>${UI.icon('layers')}<span class="hide-sm">Insumo</span></button>`, (el) => {
+      U.$('[data-np]', el).addEventListener('click', () => this.editarProduto(null));
+      U.$('[data-ni]', el).addEventListener('click', () => this.editarInsumo(null));
+    });
+    const baixos = Store.data.Produtos.filter((p) => p.tipo === 'revenda' && U.isTrue(p.ativo) && U.num(p.estoque) <= U.num(p.estoqueMin)).length +
+      Store.data.Insumos.filter((i) => U.num(i.estoque) <= U.num(i.estoqueMin)).length;
+    U.$('#page-sub').textContent = `${Store.data.Produtos.length} produtos · ${Store.data.Insumos.length} insumos${baixos ? ` · ${baixos} com estoque baixo` : ''}`;
     view.innerHTML = `
-      <div class="page-head">
-        <h2>📦 Estoque</h2>
-        <div class="row-gap">
-          <button class="btn primary" data-new-prod>+ Produto</button>
-          <button class="btn" data-new-ins>+ Insumo</button>
+      <div class="toolbar">
+        <div class="tabs" style="margin:0">
+          <button class="tab ${this.aba === 'produtos' ? 'active' : ''}" data-aba="produtos">${UI.icon('tag', 'sm')}Produtos</button>
+          <button class="tab ${this.aba === 'insumos' ? 'active' : ''}" data-aba="insumos">${UI.icon('layers', 'sm')}Insumos</button>
         </div>
+        <div class="search">${UI.icon('search')}<input type="search" data-q placeholder="Buscar" value="${U.esc(this.filtro)}"></div>
       </div>
-      <div class="tabs">
-        <button class="tab ${this.aba === 'produtos' ? 'active' : ''}" data-aba="produtos">Produtos</button>
-        <button class="tab ${this.aba === 'insumos' ? 'active' : ''}" data-aba="insumos">Insumos</button>
-      </div>
-      <div class="card">
-        <input type="search" data-q placeholder="Buscar" value="${U.esc(this.filtro)}">
-        <div class="table-wrap" data-table></div>
-      </div>`;
-    U.$('[data-new-prod]', view).addEventListener('click', () => this.editarProduto(null));
-    U.$('[data-new-ins]', view).addEventListener('click', () => this.editarInsumo(null));
+      <div class="card"><div class="card-b flush" data-t></div></div>
+      <p class="xs muted mt">Mudanças de preço valem só para vendas novas: cada venda guarda o preço praticado no momento. Toda alteração fica na Auditoria.</p>`;
     U.$$('[data-aba]', view).forEach((b) => b.addEventListener('click', () => { this.aba = b.dataset.aba; this.render(view); }));
     const q = U.$('[data-q]', view);
-    q.addEventListener('input', () => { this.filtro = q.value; this.renderTable(); });
-    this.renderTable();
+    q.addEventListener('input', U.debounce(() => { this.filtro = q.value; this.table(); }, 120));
+    this.table();
   },
+  match(n) { const t = U.norm(this.filtro); return !t || U.norm(n).includes(t); },
 
-  match(nome) {
-    const t = U.stripAccents(this.filtro.toLowerCase());
-    return !t || U.stripAccents(String(nome).toLowerCase()).includes(t);
-  },
-
-  renderTable() {
-    const el = U.$('[data-table]', this.view);
+  table() {
+    const el = U.$('[data-t]', this.view);
     if (this.aba === 'produtos') {
-      const list = Db.data.Produtos.filter((p) => this.match(p.nome)).sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
-      el.innerHTML = `<table class="table">
-        <thead><tr><th>Produto</th><th>Tipo</th><th>Categoria</th><th class="r">Custo</th><th class="r">Preço</th><th class="r">Margem</th><th class="r">Estoque</th><th></th></tr></thead>
-        <tbody>${list.map((p) => {
+      const l = Store.data.Produtos.filter((p) => this.match(p.nome) || this.match(p.categoria)).sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+      el.innerHTML = l.length ? `<div class="table-wrap"><table class="table">
+        <thead><tr><th>Produto</th><th class="hide-sm">Categoria</th><th class="r">Preço</th><th class="r hide-sm">Custo</th><th class="r hide-sm">Margem</th><th class="r">Estoque</th><th></th></tr></thead>
+        <tbody>${l.map((p) => {
           const custo = this.custoUnitario(p);
           const preco = U.num(p.preco);
-          const margem = preco ? (preco - custo) / preco * 100 : 0;
-          const inativo = String(p.ativo) === 'false';
+          const mg = preco ? (preco - custo) / preco * 100 : 0;
           const baixo = p.tipo === 'revenda' && U.num(p.estoque) <= U.num(p.estoqueMin);
           const semFicha = p.tipo === 'fabricado' && !this.ficha(p.id).length;
-          return `<tr class="${inativo ? 'muted' : ''}">
-            <td><b>${U.esc(p.nome)}</b>${inativo ? ' <small>(inativo)</small>' : ''}${semFicha ? ' <span class="badge danger">sem ficha</span>' : ''}</td>
-            <td>${p.tipo === 'fabricado' ? 'Fabricado' : 'Revenda'}</td>
-            <td>${U.esc(p.categoria)}</td>
-            <td class="r">${U.money(custo)}</td>
-            <td class="r">${U.money(preco)}${p.unidade === 'kg' ? '/kg' : ''}</td>
-            <td class="r ${margem < 30 ? 'warn' : ''}">${margem.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%</td>
-            <td class="r ${baixo ? 'warn b' : ''}">${p.tipo === 'revenda' ? U.qty(p.estoque) + ' ' + U.esc(p.unidade) : '—'}</td>
+          return `<tr class="${U.isTrue(p.ativo) ? '' : 'dim'}">
+            <td><b>${U.esc(p.nome)}</b><div class="row" style="gap:.3rem;margin-top:.2rem">${UI.badge(p.tipo === 'fabricado' ? 'Fabricado' : 'Revenda', p.tipo === 'fabricado' ? 'brand' : '')}${U.isTrue(p.ativo) ? '' : UI.badge('inativo')}${semFicha ? UI.badge('sem ficha técnica', 'danger') : ''}</div></td>
+            <td class="hide-sm">${U.esc(p.categoria)}</td>
+            <td class="r b nowrap">${U.money(preco)}${p.unidade === 'kg' ? '<span class="xs muted">/kg</span>' : ''}</td>
+            <td class="r hide-sm">${U.money(custo)}</td>
+            <td class="r hide-sm ${mg < 30 ? 'warn' : ''}">${U.pct(mg)}</td>
+            <td class="r nowrap ${baixo ? 'neg b' : ''}">${p.tipo === 'revenda' ? U.qty(p.estoque) + ' ' + U.esc(p.unidade) : '—'}</td>
             <td class="actions">
-              <button class="btn small ghost" data-edit="${U.esc(p.id)}">Editar</button>
-              ${p.tipo === 'fabricado'
-                ? `<button class="btn small" data-ficha="${U.esc(p.id)}">Ficha técnica</button>`
-                : `<button class="btn small" data-entrada="${U.esc(p.id)}">Entrada</button>`}
-            </td></tr>`;
-        }).join('') || '<tr><td colspan="8" class="muted">Nenhum produto. Clique em “+ Produto”.</td></tr>'}</tbody></table>`;
-      U.$$('[data-edit]', el).forEach((b) => b.addEventListener('click', () => this.editarProduto(this.produto(b.dataset.edit))));
+              ${p.tipo === 'fabricado' ? `<button class="btn btn-sm" data-ficha="${U.esc(p.id)}">Ficha</button>` : `<button class="btn btn-sm" data-ent="${U.esc(p.id)}">Entrada</button>`}
+              <button class="btn btn-sm btn-ghost btn-icon" data-ed="${U.esc(p.id)}" title="Editar">${UI.icon('edit')}</button></td></tr>`;
+        }).join('')}</tbody></table></div>` : UI.empty('package', 'Nenhum produto cadastrado', 'Clique em “Produto” para cadastrar.');
+      U.$$('[data-ed]', el).forEach((b) => b.addEventListener('click', () => this.editarProduto(this.produto(b.dataset.ed))));
       U.$$('[data-ficha]', el).forEach((b) => b.addEventListener('click', () => this.editarFicha(this.produto(b.dataset.ficha))));
-      U.$$('[data-entrada]', el).forEach((b) => b.addEventListener('click', () => this.entrada(this.produto(b.dataset.entrada), 'Produtos')));
+      U.$$('[data-ent]', el).forEach((b) => b.addEventListener('click', () => this.movimentar(this.produto(b.dataset.ent), 'Produtos')));
     } else {
-      const list = Db.data.Insumos.filter((i) => this.match(i.nome)).sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
-      el.innerHTML = `<table class="table">
-        <thead><tr><th>Insumo</th><th>Unid.</th><th class="r">Custo/unid.</th><th class="r">Estoque</th><th class="r">Mínimo</th><th class="r">Valor em estoque</th><th></th></tr></thead>
-        <tbody>${list.map((i) => `<tr>
-            <td><b>${U.esc(i.nome)}</b></td><td>${U.esc(i.unidade)}</td>
-            <td class="r">${U.money(i.custo)}</td>
-            <td class="r ${U.num(i.estoque) <= U.num(i.estoqueMin) ? 'warn b' : ''}">${U.qty(i.estoque)}</td>
-            <td class="r">${U.qty(i.estoqueMin)}</td>
-            <td class="r">${U.money(U.num(i.custo) * Math.max(0, U.num(i.estoque)))}</td>
-            <td class="actions">
-              <button class="btn small ghost" data-edit="${U.esc(i.id)}">Editar</button>
-              <button class="btn small" data-entrada="${U.esc(i.id)}">Entrada</button>
-              <button class="icon-btn danger" data-del="${U.esc(i.id)}" aria-label="Excluir">✕</button>
-            </td></tr>`).join('') || '<tr><td colspan="7" class="muted">Nenhum insumo. Cadastre insumos para montar fichas técnicas (leite, açúcar, pão, casquinha...).</td></tr>'}</tbody></table>`;
-      U.$$('[data-edit]', el).forEach((b) => b.addEventListener('click', () => this.editarInsumo(this.insumo(b.dataset.edit))));
-      U.$$('[data-entrada]', el).forEach((b) => b.addEventListener('click', () => this.entrada(this.insumo(b.dataset.entrada), 'Insumos')));
-      U.$$('[data-del]', el).forEach((b) => b.addEventListener('click', () => this.excluirInsumo(this.insumo(b.dataset.del))));
+      const l = Store.data.Insumos.filter((i) => this.match(i.nome)).sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+      el.innerHTML = l.length ? `<div class="table-wrap"><table class="table">
+        <thead><tr><th>Insumo</th><th>Unid.</th><th class="r">Custo/unid.</th><th class="r">Estoque</th><th class="r hide-sm">Mínimo</th><th class="r hide-sm">Valor</th><th></th></tr></thead>
+        <tbody>${l.map((i) => `<tr><td><b>${U.esc(i.nome)}</b></td><td>${U.esc(i.unidade)}</td><td class="r">${U.money(i.custo)}</td>
+          <td class="r ${U.num(i.estoque) <= U.num(i.estoqueMin) ? 'neg b' : ''}">${U.qty(i.estoque)}</td><td class="r hide-sm">${U.qty(i.estoqueMin)}</td>
+          <td class="r hide-sm">${U.money(U.num(i.custo) * Math.max(0, U.num(i.estoque)))}</td>
+          <td class="actions"><button class="btn btn-sm" data-ent="${U.esc(i.id)}">Entrada</button><button class="btn btn-sm btn-ghost btn-icon" data-ed="${U.esc(i.id)}" title="Editar">${UI.icon('edit')}</button></td></tr>`).join('')}</tbody></table></div>`
+        : UI.empty('layers', 'Nenhum insumo', 'Insumos são usados nas fichas técnicas (leite, café em grão, pão…).');
+      U.$$('[data-ed]', el).forEach((b) => b.addEventListener('click', () => this.editarInsumo(this.insumo(b.dataset.ed))));
+      U.$$('[data-ent]', el).forEach((b) => b.addEventListener('click', () => this.movimentar(this.insumo(b.dataset.ent), 'Insumos')));
     }
   },
 
   async editarProduto(p) {
     const novo = !p;
-    const v = p || { tipo: 'revenda', nome: '', categoria: '', unidade: 'un', custo: 0, preco: 0, estoque: 0, estoqueMin: 0, ativo: 'true' };
-    const cats = [...new Set(Db.data.Produtos.map((x) => x.categoria).filter(Boolean))];
+    const v = p || { tipo: 'revenda', nome: '', categoria: '', unidade: 'un', custo: '', preco: '', estoque: '', estoqueMin: '', ativo: 'true' };
+    const cats = [...new Set(Store.data.Produtos.map((x) => x.categoria).filter(Boolean))];
     const r = await UI.modal({
-      title: novo ? 'Novo produto' : 'Editar produto',
+      title: novo ? 'Novo produto' : 'Editar produto', icon: 'tag',
       body: `
-        ${UI.select('Tipo', 'tipo', [['revenda', 'Revenda (compra pronto: refri, picolé, chocolate...)'], ['fabricado', 'Fabricado (ficha técnica: lanche, açaí, sorvete...)']], v.tipo)}
-        ${UI.field('Nome', 'nome', v.nome, 'required')}
+        ${UI.select('Tipo', 'tipo', [['revenda', 'Revenda — compra pronto (refrigerante, salgado embalado…)'], ['fabricado', 'Fabricado — usa ficha técnica (café, lanche, bolo…)']], v.tipo)}
+        ${UI.field('Nome', 'nome', v.nome, 'required maxlength="80"')}
         <div class="grid2">
-          <label class="field"><span>Categoria</span><input name="categoria" value="${U.esc(v.categoria)}" list="cats"><datalist id="cats">${cats.map((c) => `<option value="${U.esc(c)}">`).join('')}</datalist></label>
+          <label class="field"><span>Categoria</span><input name="categoria" value="${U.esc(v.categoria)}" list="cats" maxlength="40"><datalist id="cats">${cats.map((c) => `<option value="${U.esc(c)}">`).join('')}</datalist></label>
           ${UI.select('Vendido por', 'unidade', [['un', 'Unidade'], ['kg', 'Quilo (balança)']], v.unidade)}
         </div>
         <div class="grid2">
-          ${UI.field('Preço de venda (R$)', 'preco', v.preco, 'type="number" step="0.01" min="0"')}
-          <div data-rev>${UI.field('Custo unitário (R$)', 'custo', v.custo, 'type="number" step="0.0001" min="0"')}</div>
+          ${UI.field('Preço de venda (R$)', 'preco', v.preco, 'type="number" step="0.01" min="0" inputmode="decimal"')}
+          <div data-rev>${UI.field('Custo unitário (R$)', 'custo', v.custo, 'type="number" step="0.0001" min="0" inputmode="decimal"')}</div>
         </div>
         <div class="grid2" data-rev2>
-          ${UI.field('Estoque atual', 'estoque', v.estoque, 'type="number" step="0.001"')}
-          ${UI.field('Estoque mínimo', 'estoqueMin', v.estoqueMin, 'type="number" step="0.001" min="0"')}
+          ${novo ? UI.field('Estoque inicial', 'estoque', v.estoque, 'type="number" step="0.001" inputmode="decimal"') : `<div class="field"><span>Estoque atual</span><div class="input" style="display:flex;align-items:center">${U.qty(v.estoque)} ${U.esc(v.unidade)}</div><span class="hint">Use “Entrada” ou “Ajuste” para alterar.</span></div>`}
+          ${UI.field('Estoque mínimo', 'estoqueMin', v.estoqueMin, 'type="number" step="0.001" min="0" inputmode="decimal"')}
         </div>
-        <p class="muted small" data-fab>Produtos fabricados não têm estoque próprio: a venda baixa os insumos da ficha técnica e o custo (CMV) é calculado por ela.</p>
-        <label class="check"><input type="checkbox" name="ativo" ${String(v.ativo) !== 'false' ? 'checked' : ''}> Ativo (aparece no PDV)</label>`,
-      actions: [{ label: 'Cancelar', value: null }, { label: 'Salvar', value: 'ok', cls: 'primary' }],
+        <div class="alert alert-info" data-fab>${UI.icon('info')}<span>Fabricados não têm estoque próprio: a venda baixa os insumos da ficha técnica e calcula o custo (CMV).</span></div>
+        ${!novo ? UI.field('Motivo da alteração (opcional)', 'motivo', '', 'maxlength="200"', 'Ex.: reajuste de preço do fornecedor') : ''}
+        ${UI.check('Ativo (aparece no caixa)', 'ativo', U.isTrue(v.ativo))}`,
+      actions: [...(!novo && p.tipo === 'revenda' ? [{ label: 'Ajustar estoque', value: 'ajuste', cls: 'btn-ghost', keepOpen: true }] : []), { label: 'Cancelar', value: null }, { label: 'Salvar', value: 'ok', cls: 'btn-primary' }],
       onOpen(el) {
-        const tipo = el.querySelector('[name=tipo]');
-        const upd = () => {
-          const rev = tipo.value === 'revenda';
-          el.querySelector('[data-rev]').hidden = !rev;
-          el.querySelector('[data-rev2]').hidden = !rev;
-          el.querySelector('[data-fab]').hidden = rev;
-        };
-        tipo.addEventListener('change', upd);
-        upd();
+        const t = el.querySelector('[name=tipo]');
+        const upd = () => { const rev = t.value === 'revenda'; el.querySelector('[data-rev]').hidden = !rev; el.querySelector('[data-rev2]').hidden = !rev; el.querySelector('[data-fab]').hidden = rev; };
+        t.addEventListener('change', upd); upd();
       },
+      onAction: async (val, el, { close }) => { if (val === 'ajuste') { close(null); this.ajustar(p, 'Produtos'); } },
       validate(el) {
         if (!el.querySelector('[name=nome]').value.trim()) return 'Informe o nome.';
         if (U.num(el.querySelector('[name=preco]').value) <= 0) return 'Informe o preço de venda.';
@@ -421,371 +793,458 @@ const Estoque = {
     });
     if (!r) return;
     const d = r.data;
-    const obj = {
-      id: novo ? U.uid('PR') : p.id, tipo: d.tipo, nome: d.nome.trim(), categoria: d.categoria.trim(), unidade: d.unidade,
-      custo: d.tipo === 'revenda' ? U.round(U.num(d.custo), 4) : 0, preco: U.r2(U.num(d.preco)),
-      estoque: d.tipo === 'revenda' ? U.round(U.num(d.estoque), 3) : 0, estoqueMin: d.tipo === 'revenda' ? U.round(U.num(d.estoqueMin), 3) : 0,
-      ativo: d.ativo ? 'true' : 'false'
-    };
-    if (novo) Db.data.Produtos.push(obj); else Object.assign(p, obj);
-    const ok = await App.persist(['Produtos'], 'Produto salvo.');
+    const j = await Ops.run('salvarProduto', { produto: { id: p && p.id, tipo: d.tipo, nome: d.nome, categoria: d.categoria, unidade: d.unidade, preco: d.preco, custo: d.custo, estoque: d.estoque, estoqueMin: d.estoqueMin, ativo: d.ativo }, motivo: d.motivo }, { ok: 'Produto salvo.' });
+    if (!j) return;
     this.render(this.view);
-    if (ok && novo && obj.tipo === 'fabricado') this.editarFicha(this.produto(obj.id));
+    if (novo && d.tipo === 'fabricado') this.editarFicha(j.produto);
   },
 
   async editarInsumo(i) {
     const novo = !i;
-    const v = i || { nome: '', unidade: 'kg', custo: 0, estoque: 0, estoqueMin: 0 };
-    const usado = i && Db.data.Fichas.some((f) => String(f.insumoId) === String(i.id));
+    const v = i || { nome: '', unidade: 'kg', custo: '', estoque: '', estoqueMin: '' };
+    const usado = i && Store.data.Fichas.some((f) => String(f.insumoId) === String(i.id));
     const r = await UI.modal({
-      title: novo ? 'Novo insumo' : 'Editar insumo',
+      title: novo ? 'Novo insumo' : 'Editar insumo', icon: 'layers',
       body: `
-        ${UI.field('Nome', 'nome', v.nome, 'required')}
-        ${UI.select('Unidade de controle', 'unidade', Object.keys(window.APP_CONFIG.UNITS).map((u) => [u, u]), v.unidade, usado ? 'disabled' : '')}
-        ${usado ? '<p class="muted small">Unidade bloqueada: insumo já usado em ficha técnica.</p>' : ''}
-        ${UI.field('Custo por unidade de controle (R$) — ex.: preço do kg', 'custo', v.custo, 'type="number" step="0.0001" min="0"')}
+        ${UI.field('Nome', 'nome', v.nome, 'required maxlength="80"')}
+        ${UI.select('Unidade de controle', 'unidade', Object.keys(window.APP_CONFIG.UNITS).map((u) => [u, u]), v.unidade, usado ? 'disabled' : '', usado ? 'Bloqueada: o insumo já está em ficha técnica.' : '')}
+        ${UI.field('Custo por unidade de controle (R$)', 'custo', v.custo, 'type="number" step="0.0001" min="0" inputmode="decimal"', 'Ex.: preço do kg ou do litro')}
         <div class="grid2">
-          ${UI.field('Estoque atual', 'estoque', v.estoque, 'type="number" step="0.001"')}
-          ${UI.field('Estoque mínimo', 'estoqueMin', v.estoqueMin, 'type="number" step="0.001" min="0"')}
+          ${novo ? UI.field('Estoque inicial', 'estoque', v.estoque, 'type="number" step="0.001" inputmode="decimal"') : `<div class="field"><span>Estoque atual</span><div class="input" style="display:flex;align-items:center">${U.qty(v.estoque)} ${U.esc(v.unidade)}</div></div>`}
+          ${UI.field('Estoque mínimo', 'estoqueMin', v.estoqueMin, 'type="number" step="0.001" min="0" inputmode="decimal"')}
         </div>`,
-      actions: [{ label: 'Cancelar', value: null }, { label: 'Salvar', value: 'ok', cls: 'primary' }],
+      actions: [...(!novo ? [{ label: 'Ajustar estoque', value: 'ajuste', cls: 'btn-ghost', keepOpen: true }] : []), { label: 'Cancelar', value: null }, { label: 'Salvar', value: 'ok', cls: 'btn-primary' }],
+      onAction: async (val, el, { close }) => { if (val === 'ajuste') { close(null); this.ajustar(i, 'Insumos'); } },
       validate(el) { return el.querySelector('[name=nome]').value.trim() ? '' : 'Informe o nome.'; }
     });
     if (!r) return;
     const d = r.data;
-    const obj = {
-      id: novo ? U.uid('IN') : i.id, nome: d.nome.trim(), unidade: usado ? i.unidade : d.unidade,
-      custo: U.round(U.num(d.custo), 4), estoque: U.round(U.num(d.estoque), 3), estoqueMin: U.round(U.num(d.estoqueMin), 3)
-    };
-    if (novo) Db.data.Insumos.push(obj); else Object.assign(i, obj);
-    await App.persist(['Insumos'], 'Insumo salvo.');
-    this.aba = 'insumos';
-    this.render(this.view);
+    const j = await Ops.run('salvarInsumo', { insumo: { id: i && i.id, nome: d.nome, unidade: d.unidade || (i && i.unidade), custo: d.custo, estoque: d.estoque, estoqueMin: d.estoqueMin } }, { ok: 'Insumo salvo.' });
+    if (j) { this.aba = 'insumos'; this.render(this.view); }
   },
 
-  async excluirInsumo(i) {
-    if (!i) return;
-    if (Db.data.Fichas.some((f) => String(f.insumoId) === String(i.id))) return UI.toast('Insumo usado em ficha técnica. Remova-o das fichas antes.', 'err');
-    if (!(await UI.confirm(`Excluir o insumo "${i.nome}"?`, 'Excluir'))) return;
-    Db.data.Insumos.splice(Db.data.Insumos.indexOf(i), 1);
-    await App.persist(['Insumos'], 'Insumo excluído.');
-    this.renderTable();
-  },
-
-  async entrada(item, tabela) {
+  async movimentar(item, tabela) {
     if (!item) return;
     const r = await UI.modal({
-      title: `Entrada de estoque — ${item.nome}`,
+      title: `Entrada — ${item.nome}`, icon: 'download',
       body: `
-        <p>Estoque atual: <b>${U.qty(item.estoque)} ${U.esc(item.unidade)}</b> · Custo atual: <b>${U.money(item.custo)}/${U.esc(item.unidade)}</b></p>
-        <div class="grid2">
-          ${UI.field(`Quantidade (${U.esc(item.unidade)})`, 'qtd', '', 'type="number" step="0.001" min="0.001"')}
-          ${UI.field(`Custo pago por ${U.esc(item.unidade)} (R$)`, 'custo', U.num(item.custo).toFixed(2), 'type="number" step="0.0001" min="0"')}
+        <div class="stat-row" style="margin-top:0"><div class="stat"><span>Estoque atual</span><b>${U.qty(item.estoque)} ${U.esc(item.unidade)}</b></div><div class="stat"><span>Custo médio</span><b>${U.money(item.custo)}</b></div></div>
+        <div class="grid2 mt">
+          ${UI.field(`Quantidade (${U.esc(item.unidade)})`, 'qtd', '', 'type="number" step="0.001" min="0.001" inputmode="decimal"')}
+          ${UI.field(`Custo pago por ${U.esc(item.unidade)} (R$)`, 'custo', U.num(item.custo).toFixed(2), 'type="number" step="0.0001" min="0" inputmode="decimal"')}
         </div>
-        <p class="muted small" data-novo></p>`,
-      actions: [{ label: 'Cancelar', value: null }, { label: 'Registrar entrada', value: 'ok', cls: 'primary' }],
+        <p class="small muted" data-novo></p>`,
+      actions: [{ label: 'Cancelar', value: null }, { label: 'Registrar entrada', value: 'ok', cls: 'btn-primary' }],
       onOpen(el) {
         const q = el.querySelector('[name=qtd]');
         const c = el.querySelector('[name=custo]');
-        const out = el.querySelector('[data-novo]');
-        const upd = () => {
+        const o = el.querySelector('[data-novo]');
+        const up = () => {
           const est = Math.max(0, U.num(item.estoque));
-          const nq = U.num(q.value);
-          const novo = est + nq > 0 ? (est * U.num(item.custo) + nq * U.num(c.value)) / (est + nq) : U.num(c.value);
-          out.textContent = nq > 0 ? `Novo custo médio: ${U.money(novo)} · Total da compra: ${U.money(nq * U.num(c.value))}` : '';
+          const n = U.num(q.value);
+          const novo = est + n > 0 ? (est * U.num(item.custo) + n * U.num(c.value)) / (est + n) : U.num(c.value);
+          o.textContent = n > 0 ? `Novo custo médio: ${U.money(novo)} · Total da compra: ${U.money(n * U.num(c.value))}` : '';
         };
-        q.addEventListener('input', upd); c.addEventListener('input', upd);
+        q.addEventListener('input', up); c.addEventListener('input', up);
       },
       validate(el) { return U.num(el.querySelector('[name=qtd]').value) > 0 ? '' : 'Informe a quantidade.'; }
     });
     if (!r) return;
-    const nq = U.num(r.data.qtd);
-    const nc = U.num(r.data.custo);
-    const est = Math.max(0, U.num(item.estoque));
-    item.custo = U.round(est + nq > 0 ? (est * U.num(item.custo) + nq * nc) / (est + nq) : nc, 4);
-    item.estoque = U.round(U.num(item.estoque) + nq, 3);
-    await App.persist([tabela], 'Entrada registrada.');
-    this.renderTable();
+    const j = await Ops.run('ajustarEstoque', { tabela, id: item.id, tipo: 'entrada', quantidade: r.data.qtd, custo: r.data.custo }, { ok: 'Entrada registrada.' });
+    if (j) this.table();
+  },
+
+  async ajustar(item, tabela) {
+    const r = await UI.modal({
+      title: `Ajuste de estoque — ${item.nome}`, icon: 'edit',
+      body: `<p class="text-2">Use para corrigir contagem (perda, quebra, inventário). O ajuste fica registrado na Auditoria.</p>
+        ${UI.field(`Estoque correto (${U.esc(item.unidade)})`, 'novo', U.num(item.estoque), 'type="number" step="0.001" inputmode="decimal"')}
+        ${UI.textarea('Motivo', 'motivo', '', 'rows="2" maxlength="200"')}`,
+      actions: [{ label: 'Cancelar', value: null }, { label: 'Salvar ajuste', value: 'ok', cls: 'btn-primary' }],
+      validate(el) { return el.querySelector('[name=motivo]').value.trim().length < 5 ? 'Informe o motivo.' : ''; }
+    });
+    if (!r) return;
+    const j = await Ops.run('ajustarEstoque', { tabela, id: item.id, tipo: 'ajuste', novoEstoque: r.data.novo, motivo: r.data.motivo }, { ok: 'Estoque ajustado.' });
+    if (j) this.render(this.view);
   },
 
   async editarFicha(p) {
     if (!p) return;
-    if (!Db.data.Insumos.length) return UI.toast('Cadastre insumos antes de montar a ficha técnica.', 'err');
-    let linhas = this.ficha(p.id).map((f) => ({ insumoId: f.insumoId, quantidade: U.num(f.quantidade), unidade: f.unidade }));
-    const insumos = Db.data.Insumos.slice().sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+    const insumos = Store.data.Insumos.slice().sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+    if (!insumos.length) { UI.toast('Cadastre insumos antes de montar a ficha técnica.', 'err'); return; }
+    const linhas = this.ficha(p.id).map((f) => ({ insumoId: f.insumoId, quantidade: U.num(f.quantidade), unidade: f.unidade }));
     const r = await UI.modal({
-      title: `Ficha técnica — ${p.nome} (por 1 ${p.unidade})`,
-      wide: true,
-      body: `
+      title: `Ficha técnica — ${p.nome}`, icon: 'layers', size: 'wide',
+      body: `<p class="text-2">Quantidade de cada insumo usada em <b>1 ${U.esc(p.unidade)}</b> do produto.</p>
         <div data-rows></div>
-        <button type="button" class="btn small" data-add>+ Adicionar insumo</button>
-        <div class="info-box" data-resumo></div>`,
-      actions: [{ label: 'Cancelar', value: null }, { label: 'Salvar ficha', value: 'ok', cls: 'primary' }],
+        <button type="button" class="btn btn-sm btn-soft" data-add>${UI.icon('plus', 'sm')} Adicionar insumo</button>
+        <div class="stat-row" data-res></div>`,
+      actions: [{ label: 'Cancelar', value: null }, { label: 'Salvar ficha', value: 'ok', cls: 'btn-primary' }],
       onOpen: (el) => {
-        const rowsEl = el.querySelector('[data-rows]');
-        const resumo = el.querySelector('[data-resumo]');
+        const rows = el.querySelector('[data-rows]');
+        const res = el.querySelector('[data-res]');
         const calc = () => {
           let custo = 0;
-          linhas.forEach((l) => {
-            const i = this.insumo(l.insumoId);
-            if (i) { try { custo += U.num(i.custo) * this.convert(l.quantidade, l.unidade, i.unidade); } catch (e) { /* unidade inválida */ } }
-          });
+          linhas.forEach((l) => { const i = this.insumo(l.insumoId); if (i) { try { custo += U.num(i.custo) * this.convert(l.quantidade, l.unidade, i.unidade); } catch (e) { /* unidade */ } } });
           const preco = U.num(p.preco);
-          resumo.innerHTML = `Custo (CMV) por ${U.esc(p.unidade)}: <b>${U.money(custo)}</b> · Preço: <b>${U.money(preco)}</b> · Margem: <b>${preco ? ((preco - custo) / preco * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) : 0}%</b>`;
+          res.innerHTML = `<div class="stat"><span>Custo (CMV)</span><b>${U.money(custo)}</b></div><div class="stat"><span>Preço</span><b>${U.money(preco)}</b></div><div class="stat"><span>Margem</span><b>${preco ? U.pct((preco - custo) / preco * 100) : '—'}</b></div>`;
         };
         const draw = () => {
-          rowsEl.innerHTML = linhas.map((l, idx) => {
-            const i = this.insumo(l.insumoId) || insumos[0];
-            const uns = this.unidadesCompativeis(i.unidade);
+          linhas.forEach((l) => { if (!this.insumo(l.insumoId)) l.insumoId = insumos[0].id; });
+          rows.innerHTML = linhas.map((l, idx) => {
+            const i = this.insumo(l.insumoId);
+            const uns = this.compat(i.unidade);
             if (!uns.includes(l.unidade)) l.unidade = i.unidade;
             return `<div class="ficha-row">
               <select data-ins="${idx}">${insumos.map((x) => `<option value="${U.esc(x.id)}" ${String(x.id) === String(i.id) ? 'selected' : ''}>${U.esc(x.nome)} (${U.esc(x.unidade)})</option>`).join('')}</select>
-              <input type="number" step="0.001" min="0" data-q="${idx}" value="${l.quantidade}" aria-label="Quantidade">
+              <input type="number" step="0.001" min="0" data-q="${idx}" value="${l.quantidade || ''}" inputmode="decimal" aria-label="Quantidade">
               <select data-un="${idx}">${uns.map((u) => `<option ${u === l.unidade ? 'selected' : ''}>${u}</option>`).join('')}</select>
-              <button type="button" class="icon-btn danger" data-rm="${idx}" aria-label="Remover">✕</button>
-            </div>`;
+              <button type="button" class="btn btn-ghost btn-icon btn-sm" data-rm="${idx}" aria-label="Remover">${UI.icon('x')}</button></div>`;
           }).join('') || '<p class="muted">Nenhum insumo na ficha.</p>';
-          linhas.forEach((l, idx) => { if (!this.insumo(l.insumoId)) l.insumoId = insumos[0].id; });
-          U.$$('[data-ins]', rowsEl).forEach((s) => s.addEventListener('change', () => { const l = linhas[+s.dataset.ins]; l.insumoId = s.value; l.unidade = this.insumo(s.value).unidade; draw(); }));
-          U.$$('[data-q]', rowsEl).forEach((s) => s.addEventListener('input', () => { linhas[+s.dataset.q].quantidade = U.num(s.value); calc(); }));
-          U.$$('[data-un]', rowsEl).forEach((s) => s.addEventListener('change', () => { linhas[+s.dataset.un].unidade = s.value; calc(); }));
-          U.$$('[data-rm]', rowsEl).forEach((s) => s.addEventListener('click', () => { linhas.splice(+s.dataset.rm, 1); draw(); }));
+          U.$$('[data-ins]', rows).forEach((s) => s.addEventListener('change', () => { const l = linhas[+s.dataset.ins]; l.insumoId = s.value; l.unidade = this.insumo(s.value).unidade; draw(); }));
+          U.$$('[data-q]', rows).forEach((s) => s.addEventListener('input', () => { linhas[+s.dataset.q].quantidade = U.num(s.value); calc(); }));
+          U.$$('[data-un]', rows).forEach((s) => s.addEventListener('change', () => { linhas[+s.dataset.un].unidade = s.value; calc(); }));
+          U.$$('[data-rm]', rows).forEach((s) => s.addEventListener('click', () => { linhas.splice(+s.dataset.rm, 1); draw(); }));
           calc();
         };
-        el.querySelector('[data-add]').addEventListener('click', () => {
-          linhas.push({ insumoId: insumos[0].id, quantidade: 0, unidade: insumos[0].unidade });
-          draw();
-        });
+        el.querySelector('[data-add]').addEventListener('click', () => { linhas.push({ insumoId: insumos[0].id, quantidade: 0, unidade: insumos[0].unidade }); draw(); });
         draw();
       },
-      validate: () => {
-        if (linhas.some((l) => U.num(l.quantidade) <= 0)) return 'Informe quantidades maiores que zero (ou remova a linha).';
-        return '';
+      validate: () => (linhas.some((l) => U.num(l.quantidade) <= 0) ? 'Informe quantidades maiores que zero (ou remova a linha).' : '')
+    });
+    if (!r) return;
+    const j = await Ops.run('salvarFicha', { produtoId: p.id, linhas }, { ok: 'Ficha técnica salva.' });
+    if (j) this.table();
+  }
+};
+
+/* ------------------------------ Configurações (admin) ------------------------------ */
+const Config = {
+  aba: 'empresa',
+  view: null,
+  render(view) {
+    this.view = view;
+    const abas = { empresa: ['store', 'Empresa'], pagamentos: ['card', 'Pagamentos'], regras: ['shield', 'Regras do fiado'], usuarios: ['users', 'Usuários'], backup: ['database', 'Backup e dados'], auditoria: ['history', 'Auditoria'] };
+    view.innerHTML = `<div class="tabs">${Object.entries(abas).map(([k, [ic, l]]) => `<button class="tab ${this.aba === k ? 'active' : ''}" data-aba="${k}">${UI.icon(ic, 'sm')}${l}</button>`).join('')}</div><div data-c></div>`;
+    U.$$('[data-aba]', view).forEach((b) => b.addEventListener('click', () => { this.aba = b.dataset.aba; this.render(view); }));
+    this[this.aba](U.$('[data-c]', view));
+  },
+
+  async salvar(valores, ok = 'Configurações salvas.') {
+    const j = await Ops.run('salvarConfig', { valores }, { ok });
+    if (j) { App.applyBrand(); this.render(this.view); }
+    return j;
+  },
+
+  empresa(el) {
+    const e = Store.config;
+    el.innerHTML = `
+      <div class="layout-2">
+        <form class="card" data-f><div class="card-h"><h3>${UI.icon('store')} Dados do estabelecimento</h3></div><div class="card-b">
+          <div class="grid2">${UI.field('Razão social / nome', 'nome', e.nome, 'required maxlength="100"')}${UI.field('Nome fantasia', 'fantasia', e.fantasia, 'maxlength="60"')}</div>
+          <div class="grid2">${UI.field('CNPJ/CPF', 'cnpj', e.cnpj, 'maxlength="20"')}${UI.field('Telefone / WhatsApp', 'telefone', e.telefone, 'type="tel" maxlength="20"')}</div>
+          <div class="grid2">${UI.field('Endereço', 'endereco', e.endereco, 'maxlength="120"')}${UI.field('Cidade', 'cidade', e.cidade, 'maxlength="40"')}</div>
+          <h3 class="mt mb">PIX</h3>
+          ${UI.field('Chave PIX', 'pixChave', e.pixChave, 'maxlength="80"', 'CPF/CNPJ só números, e-mail, celular com +55 ou chave aleatória')}
+          <div class="grid2">${UI.field('Nome do recebedor', 'pixNome', e.pixNome, 'maxlength="25"')}${UI.field('Cidade do recebedor', 'pixCidade', e.pixCidade, 'maxlength="15"')}</div>
+          <h3 class="mt mb">Cupom</h3>
+          <div class="grid2">${UI.select('Largura da bobina', 'cupomLargura', [['58', '58 mm'], ['80', '80 mm']], e.cupomLargura)}${UI.field('Mensagem no rodapé', 'mensagemCupom', e.mensagemCupom, 'maxlength="120"')}</div>
+          <div class="row"><button class="btn btn-primary" type="submit">${UI.icon('check')}Salvar</button><button class="btn" type="button" data-test>${UI.icon('printer')}Testar impressão</button></div>
+        </div></form>
+        <div>
+          <div class="card"><div class="card-h"><h3>${UI.icon('coffee')} Marca</h3></div><div class="card-b">
+            <div class="row" style="align-items:center;gap:1rem">
+              <div class="sb-brand" style="padding:0"><div class="logo" style="width:72px;height:72px;border-radius:16px">${e.logo ? `<img src="${e.logo}" alt="">` : UI.icon('coffee', 'lg')}</div></div>
+              <div class="grow"><label class="field" style="margin:0"><span>Logotipo (PNG/JPG)</span><input type="file" accept="image/*" data-logo></label></div>
+            </div>
+            ${e.logo ? `<button class="btn btn-sm btn-ghost mt-s" data-rmlogo>Remover logotipo</button>` : ''}
+            <label class="field mt"><span>Cor principal</span><div class="row"><input type="color" data-cor value="${U.esc(/^#[0-9a-f]{6}$/i.test(e.corPrimaria) ? e.corPrimaria : '#6b3f26')}" style="width:56px;height:42px;border:1px solid var(--line);border-radius:10px;padding:2px">
+              ${['#6b3f26', '#9a3412', '#065f46', '#1e3a8a', '#7e22ce', '#be123c', '#1c1917'].map((c) => `<button type="button" class="btn btn-icon btn-sm" data-c="${c}" style="background:${c};border-color:${c}" aria-label="Cor ${c}"></button>`).join('')}</div></label>
+          </div></div>
+          <div class="card"><div class="card-h"><h3>${UI.icon('card')} Maquininha</h3></div><div class="card-b">
+            <p class="small">Terminal atual: <b>${U.esc(PaymentService.getTerminal().nome)}</b></p>
+            <p class="xs muted">A cobrança no cartão é confirmada manualmente. A camada de pagamento é isolada e permite integrar TEF/maquininha sem mudar o resto do sistema (veja o README).</p>
+          </div></div>
+        </div>
+      </div>`;
+    U.$('[data-f]', el).addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const d = UI.formValues(ev.target);
+      if (!d.nome.trim()) return UI.toast('Informe o nome.', 'err');
+      if (d.pixChave) { try { PaymentService.Pix.payload({ chave: d.pixChave, nome: d.pixNome || d.nome, cidade: d.pixCidade || d.cidade, valor: 1 }); } catch (x) { return UI.toast(x.message, 'err'); } }
+      this.salvar(d, 'Dados da empresa salvos.');
+    });
+    U.$('[data-test]', el).addEventListener('click', () => Printer.cupom(Printer.header() + '<div class="c-center c-bold">TESTE DE IMPRESSÃO</div>' + Printer.row('Bobina', Store.config.cupomLargura + ' mm') + '<div class="c-sep"></div><div class="c-center">1234567890ABCDEFGHIJ</div>' + Printer.footer()));
+    U.$('[data-logo]', el).addEventListener('change', async (ev) => {
+      const f = ev.target.files[0];
+      if (!f) return;
+      try {
+        let url = await U.resizeImage(f, 320, 0.85, 'image/png');
+        if (url.length > 45000) url = await U.resizeImage(f, 260, 0.8, 'image/jpeg');
+        if (url.length > 45000) url = await U.resizeImage(f, 180, 0.7, 'image/jpeg');
+        this.salvar({ logo: url }, 'Logotipo atualizado.');
+      } catch (x) { UI.toast(x.message, 'err'); }
+    });
+    const rm = U.$('[data-rmlogo]', el);
+    if (rm) rm.addEventListener('click', () => this.salvar({ logo: '' }, 'Logotipo removido.'));
+    const cor = U.$('[data-cor]', el);
+    cor.addEventListener('input', () => document.documentElement.style.setProperty('--brand', cor.value));
+    cor.addEventListener('change', () => this.salvar({ corPrimaria: cor.value }, 'Cor atualizada.'));
+    U.$$('[data-c]', el).forEach((b) => b.addEventListener('click', () => this.salvar({ corPrimaria: b.dataset.c }, 'Cor atualizada.')));
+  },
+
+  pagamentos(el) {
+    const formas = Store.formas().map((f) => ({ ...f }));
+    const draw = () => {
+      el.innerHTML = `<div class="card"><div class="card-h"><h3>${UI.icon('card')} Formas de pagamento</h3><button class="btn btn-sm btn-soft" data-add>${UI.icon('plus', 'sm')}Nova forma</button></div>
+        <div class="card-b flush"><div class="table-wrap"><table class="table">
+          <thead><tr><th>Nome</th><th>Tipo</th><th class="r">Taxa %</th><th class="c">Ativa</th></tr></thead>
+          <tbody>${formas.map((f, i) => `<tr>
+            <td><input data-k="nome" data-i="${i}" value="${U.esc(f.nome)}" maxlength="30"></td>
+            <td><select data-k="tipo" data-i="${i}">${Object.entries(window.APP_CONFIG.FORMA_TIPOS).map(([k, l]) => `<option value="${k}" ${f.tipo === k ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
+            <td class="r" style="width:120px"><input data-k="taxa" data-i="${i}" type="number" step="0.01" min="0" value="${U.num(f.taxa)}" style="text-align:right"></td>
+            <td class="c"><input type="checkbox" data-k="ativo" data-i="${i}" ${f.ativo !== false ? 'checked' : ''}></td></tr>`).join('')}</tbody></table></div></div>
+        <div class="card-b"><p class="xs muted">“Fiado” é sempre disponível e controlado pela caderneta. A taxa é aplicada sobre o valor recebido e aparece na DRE. Formas desativadas continuam no histórico.</p>
+          <button class="btn btn-primary" data-save>${UI.icon('check')}Salvar formas de pagamento</button></div></div>`;
+      U.$$('[data-k]', el).forEach((i) => i.addEventListener('change', () => {
+        const f = formas[+i.dataset.i];
+        f[i.dataset.k] = i.type === 'checkbox' ? i.checked : i.dataset.k === 'taxa' ? U.num(i.value) : i.value;
+      }));
+      U.$('[data-add]', el).addEventListener('click', () => { formas.push({ id: 'f' + Date.now().toString(36), nome: 'Nova forma', tipo: 'outro', taxa: 0, ativo: true }); draw(); });
+      U.$('[data-save]', el).addEventListener('click', () => {
+        if (formas.some((f) => !String(f.nome).trim())) return UI.toast('Toda forma precisa de nome.', 'err');
+        this.salvar({ formas: JSON.stringify(formas) }, 'Formas de pagamento salvas.');
+      });
+    };
+    draw();
+  },
+
+  regras(el) {
+    const e = Store.config;
+    el.innerHTML = `<form class="card" data-f style="max-width:760px"><div class="card-h"><h3>${UI.icon('shield')} Regras do fiado e segurança</h3></div><div class="card-b">
+      <div class="grid2">
+        ${UI.field('Prazo padrão para pagar (dias)', 'prazoPadrao', e.prazoPadrao, 'type="number" min="0" step="1"', 'Vale para clientes novos. Vazio = sem vencimento.')}
+        ${UI.field('Limite padrão de crédito (R$)', 'limitePadrao', e.limitePadrao, 'type="number" min="0" step="0.01"', 'Vazio = sem limite definido.')}
+      </div>
+      <div class="grid2">
+        ${UI.field('Avisar quando o uso do limite passar de (%)', 'alertaLimitePct', e.alertaLimitePct, 'type="number" min="1" max="100" step="1"')}
+        ${UI.field('Clientes sem movimento após (dias)', 'diasSemMovimento', e.diasSemMovimento, 'type="number" min="1" step="1"', 'Usado no relatório “sem movimentação”.')}
+      </div>
+      ${UI.check('Bloquear novos fiados de quem tem conta vencida (exige PIN do administrador)', 'bloquearVencidos', U.isTrue(e.bloquearVencidos))}
+      <div class="grid2">
+        ${UI.field('Alerta de pagamento duplicado (minutos)', 'janelaDuplicidadeMin', e.janelaDuplicidadeMin, 'type="number" min="0" step="1"', 'Pagamento igual do mesmo cliente nesse intervalo pede confirmação.')}
+        ${UI.field('Encerrar sessão após inatividade (minutos)', 'sessaoMinutos', e.sessaoMinutos, 'type="number" min="5" max="360" step="1"')}
+      </div>
+      <button class="btn btn-primary" type="submit">${UI.icon('check')}Salvar regras</button>
+    </div></form>`;
+    U.$('[data-f]', el).addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const d = UI.formValues(ev.target);
+      d.bloquearVencidos = String(!!d.bloquearVencidos);
+      this.salvar(d, 'Regras salvas.');
+    });
+  },
+
+  usuarios(el) {
+    const me = Auth.user() || {};
+    const lista = Store.data.Usuarios.slice().sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+    const meu = lista.find((u) => u.email === me.email) || {};
+    el.innerHTML = `<div class="layout-2"><div class="card"><div class="card-h"><h3>${UI.icon('users')} Usuários</h3><button class="btn btn-sm btn-primary" data-novo>${UI.icon('userPlus', 'sm')}Adicionar</button></div>
+      <div class="card-b flush">${lista.map((u) => `<div class="list-item" data-u="${U.esc(u.email)}">${UI.avatar(u.nome || u.email)}
+        <div class="li-main"><div class="li-title">${U.esc(u.nome || u.email)} ${UI.badge(u.perfil === 'admin' ? 'Administrador' : 'Funcionário', u.perfil === 'admin' ? 'brand' : '')} ${U.isTrue(u.ativo) ? '' : UI.badge('inativo', 'danger')} ${u.email === Store.info.owner ? UI.badge('dono') : ''}</div>
+        <div class="li-sub">${U.esc(u.email)} · último acesso ${u.ultimoAcesso ? U.fmtDateTime(u.ultimoAcesso) : 'nunca'}</div></div>${UI.icon('chevron')}</div>`).join('')}</div></div>
+      <div><div class="card"><div class="card-h"><h3>${UI.icon('key')} Meu PIN de autorização</h3>${meu.temPin ? UI.badge('definido', 'success') : UI.badge('não definido', 'warning')}</div><div class="card-b">
+        <p class="small text-2">Com o PIN, você autoriza no balcão exceções feitas por funcionários (limite, conta vencida, cliente bloqueado) e correções (cancelamentos e estornos), sem precisar entrar com a sua conta.</p>
+        <button class="btn btn-soft" data-pin>${UI.icon('key')}${meu.temPin ? 'Trocar PIN' : 'Definir PIN'}</button>
+      </div></div>
+      <div class="card"><div class="card-h"><h3>${UI.icon('shield')} Perfis</h3></div><div class="card-b small">
+        <p><b>Funcionário:</b> vende, lança fiado, registra pagamentos, cadastra e consulta clientes e extratos.</p>
+        <p><b>Administrador:</b> tudo do funcionário + produtos e preços, limites e bloqueios, cancelamentos/estornos, relatórios, usuários, backup e auditoria.</p>
+        <p class="muted xs">Cada pessoa entra com a própria conta Google. Não compartilhe contas: o histórico registra quem fez cada operação.</p>
+      </div></div></div></div>`;
+    U.$('[data-novo]', el).addEventListener('click', () => this.editarUsuario(null));
+    U.$$('[data-u]', el).forEach((x) => x.addEventListener('click', () => this.editarUsuario(Store.data.Usuarios.find((u) => u.email === x.dataset.u))));
+    U.$('[data-pin]', el).addEventListener('click', () => this.definirPin());
+  },
+
+  async editarUsuario(u) {
+    const novo = !u;
+    const r = await UI.modal({
+      title: novo ? 'Adicionar usuário' : 'Editar usuário', icon: 'user',
+      body: `${UI.field('E-mail Google', 'email', u ? u.email : '', `type="email" ${novo ? '' : 'readonly'} autocomplete="off"`, 'A pessoa entra com este e-mail (Gmail ou Google Workspace).')}
+        ${UI.field('Nome', 'nome', u ? u.nome : '', 'maxlength="60"')}
+        ${UI.select('Perfil', 'perfil', [['funcionario', 'Funcionário'], ['admin', 'Administrador']], u ? u.perfil : 'funcionario')}
+        ${UI.check('Acesso ativo', 'ativo', u ? U.isTrue(u.ativo) : true)}
+        <div class="alert alert-info">${UI.icon('info')}<span>Enquanto o app Google estiver “Em teste”, adicione este e-mail também em Google Cloud › Público-alvo › Usuários de teste.</span></div>`,
+      actions: [{ label: 'Cancelar', value: null }, { label: 'Salvar', value: 'ok', cls: 'btn-primary' }],
+      validate(el) { return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(el.querySelector('[name=email]').value.trim()) ? '' : 'Informe um e-mail válido.'; }
+    });
+    if (!r) return;
+    const j = await Ops.run('salvarUsuario', { usuario: { email: r.data.email.trim(), nome: r.data.nome, perfil: r.data.perfil, ativo: r.data.ativo } }, { ok: 'Usuário salvo.' });
+    if (j) this.render(this.view);
+  },
+
+  async definirPin() {
+    const r = await UI.modal({
+      title: 'Definir PIN de autorização', icon: 'key',
+      body: `<p class="text-2">Use de 4 a 8 números. Não use datas ou sequências óbvias. O PIN fica guardado de forma criptografada.</p>
+        <label class="field"><span>Novo PIN</span><input name="pin" type="password" inputmode="numeric" maxlength="8" class="pin-input" autocomplete="new-password"></label>
+        <label class="field"><span>Repita o PIN</span><input name="pin2" type="password" inputmode="numeric" maxlength="8" class="pin-input" autocomplete="new-password"></label>`,
+      actions: [{ label: 'Cancelar', value: null }, { label: 'Salvar PIN', value: 'ok', cls: 'btn-primary' }],
+      validate(el) {
+        const a = el.querySelector('[name=pin]').value; const b = el.querySelector('[name=pin2]').value;
+        if (!/^\d{4,8}$/.test(a)) return 'O PIN deve ter de 4 a 8 números.';
+        if (/^(\d)\1+$/.test(a) || '0123456789'.includes(a) || '9876543210'.includes(a)) return 'Escolha um PIN menos óbvio.';
+        return a === b ? '' : 'Os PINs não conferem.';
       }
     });
     if (!r) return;
-    Db.data.Fichas = Db.data.Fichas.filter((f) => String(f.produtoId) !== String(p.id))
-      .concat(linhas.map((l) => ({ produtoId: p.id, insumoId: l.insumoId, quantidade: U.round(l.quantidade, 4), unidade: l.unidade })));
-    await App.persist(['Fichas'], 'Ficha técnica salva.');
-    this.renderTable();
-  }
-};
-
-/* ------------------------------- Empresa ------------------------------- */
-const Empresa = {
-  render(view) {
-    const e = App.empresa();
-    view.innerHTML = `
-      <div class="page-head"><h2>🏪 Empresa</h2></div>
-      <div class="grid-2col">
-        <form class="card" data-form>
-          <h3>Dados</h3>
-          ${UI.field('Razão social / Nome', 'nome', e.nome, 'required')}
-          ${UI.field('Nome fantasia', 'fantasia', e.fantasia)}
-          <div class="grid2">${UI.field('CNPJ/CPF', 'cnpj', e.cnpj)}${UI.field('Telefone/WhatsApp', 'telefone', e.telefone, 'type="tel"')}</div>
-          <div class="grid2">${UI.field('Endereço', 'endereco', e.endereco)}${UI.field('Cidade', 'cidade', e.cidade)}</div>
-
-          <h3>PIX</h3>
-          ${UI.field('Chave PIX (CPF/CNPJ só números, e-mail, celular com +55, ou aleatória)', 'pixChave', e.pixChave)}
-          <div class="grid2">${UI.field('Nome do recebedor (até 25)', 'pixNome', e.pixNome, 'maxlength="25"')}${UI.field('Cidade do recebedor (até 15)', 'pixCidade', e.pixCidade, 'maxlength="15"')}</div>
-
-          <h3>Taxas das maquininhas/banco (%)</h3>
-          <div class="grid3">
-            ${UI.field('Débito %', 'taxaDebito', e.taxaDebito, 'type="number" step="0.01" min="0"')}
-            ${UI.field('Crédito %', 'taxaCredito', e.taxaCredito, 'type="number" step="0.01" min="0"')}
-            ${UI.field('PIX %', 'taxaPix', e.taxaPix, 'type="number" step="0.01" min="0"')}
-          </div>
-
-          <h3>Caderneta e cupom</h3>
-          <div class="grid3">
-            ${UI.field('Limite padrão (R$)', 'limitePadrao', e.limitePadrao, 'type="number" step="0.01" min="0"')}
-            ${UI.field('Prazo padrão (dias)', 'prazoPadrao', e.prazoPadrao, 'type="number" step="1" min="0"')}
-            ${UI.select('Bobina térmica', 'cupomLargura', [['58', '58 mm'], ['80', '80 mm']], String(e.cupomLargura))}
-          </div>
-          ${UI.field('Mensagem no rodapé do cupom', 'mensagemCupom', e.mensagemCupom)}
-          <div class="row-gap">
-            <button class="btn primary" type="submit">Salvar</button>
-            <button class="btn" type="button" data-test>Testar impressão</button>
-          </div>
-        </form>
-
-        <div>
-          <div class="card">
-            <h3>Logotipo</h3>
-            <div class="logo-preview">${App.logoUrl ? `<img src="${App.logoUrl}" alt="Logo">` : '<span class="muted">Sem logo</span>'}</div>
-            <label class="field"><span>Enviar imagem (PNG/JPG, salva no seu Google Drive)</span><input type="file" accept="image/*" data-logo></label>
-            ${e.logoFileId ? '<button class="btn small ghost" data-rmlogo>Remover logo</button>' : ''}
-          </div>
-          <div class="card">
-            <h3>Seus dados no Google</h3>
-            <p class="small">Conta: <b>${U.esc((App.user && App.user.email) || '')}</b></p>
-            <p><a href="${U.esc(Db.spreadsheetUrl)}" target="_blank" rel="noopener">📄 Abrir planilha (banco de dados)</a></p>
-            <p><a href="${U.esc(Db.folderUrl)}" target="_blank" rel="noopener">📁 Abrir pasta de arquivos no Drive</a></p>
-            <p class="muted small">Faça backup baixando a planilha (Arquivo › Fazer download). Não renomeie as abas nem os cabeçalhos.</p>
-            <p class="small">Terminal de cartão: <b>${U.esc(PaymentService.getTerminal().nome)}</b></p>
-            <p class="small">Client ID: <code>${U.esc(GoogleApi.getClientId().slice(0, 24))}…</code></p>
-            ${GoogleApi.hasFixedClientId() ? '' : '<button class="btn small ghost" data-clientid>Trocar Client ID</button>'}
-            <p class="muted small">Versão ${U.esc(window.APP_CONFIG.VERSION)}</p>
-          </div>
-        </div>
-      </div>`;
-
-    U.$('[data-form]', view).addEventListener('submit', async (ev) => {
-      ev.preventDefault();
-      const d = UI.formValues(ev.target);
-      const novo = { ...App.empresa(), ...d };
-      ['taxaDebito', 'taxaCredito', 'taxaPix', 'limitePadrao'].forEach((k) => { novo[k] = U.r2(U.num(novo[k])); });
-      novo.prazoPadrao = Math.max(0, Math.round(U.num(novo.prazoPadrao)));
-      if (novo.pixChave) {
-        try { PaymentService.Pix.payload({ chave: novo.pixChave, nome: novo.pixNome || novo.nome, cidade: novo.pixCidade || novo.cidade, valor: 1 }); }
-        catch (err) { return UI.toast(err.message, 'err'); }
-      }
-      UI.loading('Salvando...');
-      try { await App.saveEmpresa(novo); UI.toast('Dados da empresa salvos.'); }
-      catch (err) { UI.toast('Erro: ' + err.message, 'err'); }
-      finally { UI.loading(false); }
-    });
-
-    U.$('[data-test]', view).addEventListener('click', () => {
-      let html = Printer.header() + '<div class="c-center c-bold">TESTE DE IMPRESSÃO</div>';
-      html += Printer.row('Largura', App.empresa().cupomLargura + ' mm') + Printer.row('Data', U.fmtDateTime(U.localIso()));
-      html += '<div class="c-sep"></div><div class="c-center">1234567890ABCDEFGHIJ</div>';
-      Printer.print(html);
-    });
-
-    U.$('[data-logo]', view).addEventListener('change', async (ev) => {
-      const file = ev.target.files[0];
-      if (!file) return;
-      if (file.size > 2 * 1024 * 1024) return UI.toast('Use uma imagem de até 2 MB.', 'err');
-      UI.loading('Enviando logo ao Google Drive...');
-      try {
-        const up = await GoogleApi.uploadFile(file, 'logo-' + U.slug(App.empresa().nome) + '.' + (file.name.split('.').pop() || 'png'), Db.folderId, 'logo');
-        await App.saveEmpresa({ ...App.empresa(), logoFileId: up.id });
-        await App.loadLogo();
-        UI.toast('Logo atualizado.');
-        this.render(view);
-      } catch (err) { UI.toast('Erro no envio: ' + err.message, 'err'); }
-      finally { UI.loading(false); }
-    });
-
-    const rm = U.$('[data-rmlogo]', view);
-    if (rm) rm.addEventListener('click', async () => {
-      await App.saveEmpresa({ ...App.empresa(), logoFileId: '' });
-      await App.loadLogo();
-      this.render(view);
-    });
-
-    const cid = U.$('[data-clientid]', view);
-    if (cid) cid.addEventListener('click', async () => {
-      if (!(await UI.confirm('Trocar o Client ID desconecta este navegador. Continuar?', 'Trocar'))) return;
-      GoogleApi.clearClientId();
-      GoogleApi.signOut();
-      location.reload();
-    });
-  }
-};
-
-/* ------------------------------- Roteador ------------------------------- */
-const Router = {
-  routes: {
-    pdv: (v) => Pdv.render(v),
-    estoque: (v) => Estoque.render(v),
-    caderneta: (v) => Caderneta.render(v),
-    relatorios: (v) => Relatorios.render(v),
-    empresa: (v) => Empresa.render(v)
+    const j = await Ops.run('definirPin', { pin: r.data.pin }, { ok: 'PIN definido.' });
+    if (j) { Auth.setUser({ temPin: true }); this.render(this.view); }
   },
-  go() {
-    let r = (location.hash || '').replace(/^#\/?/, '') || 'pdv';
-    if (!this.routes[r]) r = 'pdv';
-    U.$$('#nav [data-route]').forEach((a) => a.classList.toggle('active', a.dataset.route === r));
-    const v = U.$('#view');
-    v.innerHTML = '';
-    try { this.routes[r](v); }
-    catch (e) { console.error(e); v.innerHTML = `<div class="card"><p class="error-text">${U.esc(e.message)}</p></div>`; }
+
+  backup(el) {
+    const e = Store.config;
+    const okTeste = String(e.resultadoTesteRestauracao || '').startsWith('OK');
+    el.innerHTML = `<div class="layout-2"><div>
+      <div class="card"><div class="card-h"><h3>${UI.icon('database')} Backup</h3></div><div class="card-b">
+        <div class="stat-row" style="margin-top:0">
+          <div class="stat"><span>Último backup</span><b>${e.ultimoBackup ? U.fmtDateTime(e.ultimoBackup) : 'nunca'}</b></div>
+          <div class="stat"><span>Último teste de restauração</span><b>${e.ultimoTesteRestauracao ? U.fmtDateTime(e.ultimoTesteRestauracao) : 'nunca'}</b></div>
+        </div>
+        ${e.resultadoTesteRestauracao ? `<div class="alert ${okTeste ? 'alert-success' : 'alert-danger'} mt">${UI.icon(okTeste ? 'check' : 'alert')}<span class="small">${U.esc(e.resultadoTesteRestauracao)}</span></div>` : ''}
+        <p class="small text-2 mt">Cópia automática todos os dias às 3h em uma pasta separada do Drive do dono (mantém as 30 mais recentes) e teste de restauração automático todo domingo.</p>
+        <div class="row"><button class="btn btn-primary" data-bk>${UI.icon('database')}Fazer backup agora</button><button class="btn" data-ts>${UI.icon('check')}Testar restauração</button><button class="btn btn-ghost" data-ls>${UI.icon('history')}Backups e restauração</button></div>
+      </div></div>
+      <div class="card"><div class="card-h"><h3>${UI.icon('download')} Exportação completa</h3></div><div class="card-b">
+        <p class="small text-2">Baixe todos os dados (clientes, saldos, vendas, itens, pagamentos, produtos, despesas) em Excel. Os dados são do estabelecimento e podem ser levados a qualquer momento.</p>
+        <button class="btn btn-soft" data-exp>${UI.icon('download')}Exportar tudo (Excel)</button>
+      </div></div></div>
+      <div><div class="card"><div class="card-h"><h3>${UI.icon('shield')} Segurança e LGPD</h3></div><div class="card-b small">
+        <ul style="padding-left:1.1rem;margin:0" class="stack">
+          <li>Dados na planilha do dono; funcionários não acessam a planilha, só o sistema.</li>
+          <li>Login individual Google, sessão encerrada após ${U.esc(e.sessaoMinutos)} min sem uso, conexão HTTPS.</li>
+          <li>Nenhuma movimentação é apagada: cancelamento/estorno com motivo, responsável e horário.</li>
+          <li>CPF é opcional. Cliente com saldo zerado pode ser <b>anonimizado</b> (remove dados pessoais e mantém o histórico financeiro).</li>
+          <li>Acessos, alterações e exceções ficam na Auditoria.</li>
+        </ul></div></div></div></div>`;
+    U.$('[data-bk]', el).addEventListener('click', async () => { const j = await Ops.run('backupAgora', {}, { loading: 'Copiando planilha…', ok: 'Backup criado.' }); if (j) this.render(this.view); });
+    U.$('[data-ts]', el).addEventListener('click', async () => {
+      const j = await Ops.run('testarRestauracao', {}, { loading: 'Restaurando em cópia de teste…' });
+      if (j) { UI.toast(j.teste.ok ? 'Teste de restauração OK.' : 'Teste de restauração falhou.', j.teste.ok ? 'ok' : 'err'); this.render(this.view); }
+    });
+    U.$('[data-ls]', el).addEventListener('click', () => this.backups());
+    U.$('[data-exp]', el).addEventListener('click', () => Relatorios.exportarTudo());
+  },
+
+  async backups() {
+    const j = await Ops.run('listarBackups', {}, { loading: 'Listando backups…' });
+    if (!j) return;
+    const r = await UI.modal({
+      title: 'Backups', icon: 'database', size: 'wide',
+      body: `<div class="alert alert-warning">${UI.icon('alert')}<span>Restaurar substitui os dados atuais pelos do backup (a Auditoria é preservada). Antes, o sistema faz automaticamente um backup de segurança do estado atual.</span></div>
+        ${j.backups.length ? `<div class="select-list">${j.backups.map((b) => `<div class="list-item"><div class="tl-ico credit">${UI.icon('database', 'sm')}</div>
+          <div class="li-main"><div class="li-title">${U.esc(b.nome)}</div><div class="li-sub">${U.fmtDateTime(b.criado)}</div></div>
+          <a class="btn btn-sm btn-ghost" href="${U.esc(b.url)}" target="_blank" rel="noopener">Abrir</a><button class="btn btn-sm btn-danger" data-rs="${U.esc(b.id)}">Restaurar</button></div>`).join('')}</div>` : UI.empty('database', 'Nenhum backup ainda')}`,
+      actions: [{ label: 'Fechar', value: null }],
+      onOpen: (el, { close }) => {
+        U.$$('[data-rs]', el).forEach((b) => b.addEventListener('click', async () => {
+          close(null);
+          const c = await UI.modal({
+            title: 'Restaurar backup', icon: 'alert',
+            body: `<p>Esta ação substitui clientes, produtos, vendas e pagamentos pelos dados do backup. Movimentos feitos depois dele ficarão só no backup de segurança.</p>
+              ${UI.textarea('Motivo', 'motivo', '', 'rows="2"')}
+              ${UI.field('Digite RESTAURAR para confirmar', 'conf', '', 'autocomplete="off"')}`,
+            actions: [{ label: 'Cancelar', value: null }, { label: 'Restaurar', value: 'ok', cls: 'btn-danger' }],
+            validate(m) {
+              if (m.querySelector('[name=conf]').value.trim() !== 'RESTAURAR') return 'Digite RESTAURAR em maiúsculas.';
+              return m.querySelector('[name=motivo]').value.trim().length < 5 ? 'Informe o motivo.' : '';
+            }
+          });
+          if (!c) return;
+          const x = await Ops.run('restaurarBackup', { id: b.dataset.rs, confirmacao: 'RESTAURAR', motivo: c.data.motivo }, { loading: 'Restaurando…', ok: 'Backup restaurado.' });
+          if (x) App.go();
+        }));
+      }
+    });
+    return r;
+  },
+
+  async auditoria(el) {
+    const de = U.addDays(U.today(), -7);
+    el.innerHTML = `<div class="card"><div class="card-h"><h3>${UI.icon('history')} Auditoria</h3>
+      <div class="row"><input type="date" data-de value="${de}" style="width:auto"><input type="date" data-ate value="${U.today()}" style="width:auto">
+      <select data-us style="width:auto"><option value="">Todos os usuários</option>${Store.data.Usuarios.map((u) => `<option value="${U.esc(u.email)}">${U.esc(u.nome || u.email)}</option>`).join('')}</select>
+      <button class="btn btn-sm btn-primary" data-go>Filtrar</button><button class="btn btn-sm" data-x>${UI.icon('download', 'sm')}Excel</button></div></div>
+      <div class="card-b flush" data-r>${UI.empty('history', 'Escolha o período e clique em Filtrar')}</div></div>`;
+    let rows = [];
+    const load = async () => {
+      const j = await Ops.run('auditoria', { de: U.$('[data-de]', el).value, ate: U.$('[data-ate]', el).value, usuario: U.$('[data-us]', el).value }, { loading: 'Carregando auditoria…' });
+      if (!j) return;
+      rows = j.rows;
+      U.$('[data-r]', el).innerHTML = rows.length ? `<div class="table-wrap"><table class="table compact"><thead><tr><th>Data/hora</th><th>Usuário</th><th>Ação</th><th>Registro</th><th>Motivo</th><th>Autorizado por</th><th></th></tr></thead>
+        <tbody>${rows.map((r, i) => `<tr><td class="nowrap">${U.fmtDateTime(r.data)}</td><td>${U.esc(Store.usuarioNome(r.usuario))}</td><td>${UI.badge(String(r.acao).replace(/_/g, ' ').toLowerCase(), /CANCEL|ESTORN|NEGAD|RESTAUR|BLOQUE/.test(r.acao) ? 'danger' : /LOGIN/.test(r.acao) ? '' : 'brand')}</td>
+        <td class="small">${U.esc(r.entidade)} ${U.esc(U.shortId(r.entidadeId))}</td><td class="small wrap">${U.esc(r.motivo)}</td><td class="small">${U.esc(Store.usuarioNome(r.autorizadoPor) || '')}</td>
+        <td>${r.antes || r.depois ? `<button class="btn btn-sm btn-ghost" data-det="${i}">Detalhes</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : UI.empty('history', 'Nada no período');
+      U.$$('[data-det]', el).forEach((b) => b.addEventListener('click', () => {
+        const r = rows[+b.dataset.det];
+        const fmt = (s) => { try { return JSON.stringify(JSON.parse(s), null, 2); } catch (e) { return s; } };
+        UI.modal({ title: 'Detalhes da alteração', icon: 'history', size: 'wide', body: `<div class="grid2"><div><p class="b">Antes</p><pre class="mono small" style="white-space:pre-wrap;background:var(--surface-2);padding:.7rem;border-radius:10px">${U.esc(fmt(r.antes) || '—')}</pre></div><div><p class="b">Depois</p><pre class="mono small" style="white-space:pre-wrap;background:var(--surface-2);padding:.7rem;border-radius:10px">${U.esc(fmt(r.depois) || '—')}</pre></div></div>` });
+      }));
+    };
+    U.$('[data-go]', el).addEventListener('click', load);
+    U.$('[data-x]', el).addEventListener('click', () => {
+      if (!rows.length) return UI.toast('Filtre primeiro.', 'err');
+      Relatorios.xlsx('auditoria', { Auditoria: [['Data', 'Usuário', 'Ação', 'Entidade', 'ID', 'Motivo', 'Autorizado por', 'Antes', 'Depois']].concat(rows.map((r) => [r.data, r.usuario, r.acao, r.entidade, r.entidadeId, r.motivo, r.autorizadoPor, r.antes, r.depois])) });
+    });
+    load();
   }
 };
 
-/* ---------------------------- Inicialização ---------------------------- */
-async function startSession() {
-  UI.loading('Conectando ao Google...');
-  try {
-    App.user = await GoogleApi.userInfo().catch(() => null);
-    await Db.connect((m) => UI.loading(m));
-    await App.loadLogo();
-    U.$('#login').hidden = true;
-    U.$('#app').hidden = false;
-    U.$('#user-email').textContent = (App.user && App.user.email) || '';
-    Router.go();
-  } finally {
-    UI.loading(false);
-  }
-}
-
-function showLogin(msg) {
-  U.$('#app').hidden = true;
-  U.$('#login').hidden = false;
-  const fixed = GoogleApi.hasFixedClientId();
-  const has = !!GoogleApi.getClientId();
-  U.$('#clientid-box').hidden = fixed || has;
-  U.$('#btn-change-client').hidden = fixed || !has;
-  const err = U.$('#login-error');
-  err.hidden = !msg;
-  err.textContent = msg || '';
-}
-
+/* ------------------------------ Inicialização ------------------------------ */
 function boot() {
-  GoogleApi.onReauth(async () => {
-    const r = await UI.modal({
-      title: 'Sessão Google expirada',
-      body: '<p>Por segurança o acesso ao Google expira a cada hora. Clique para reconectar e continuar de onde parou.</p>',
-      actions: [{ label: 'Reconectar', value: 'ok', cls: 'primary' }],
-      validate: async () => { await GoogleApi.signIn(''); return ''; }
-    });
-    if (!r) throw new Error('Reconexão cancelada. A operação não foi salva.');
+  UI.hydrateIcons();
+  U.$('#app-version').textContent = 'v' + window.APP_CONFIG.VERSION;
+
+  Api.on('sessionLost', (msg) => App.lock(msg));
+  Api.on('outbox', () => App.updateStatus());
+  Api.on('net', () => App.updateStatus());
+  Api.on('outboxDone', (op, j, err) => {
+    if (j) UI.toast(`${op.descricao}: gravado no servidor.`);
+    else if (err) UI.toast(`${op.descricao}: não gravado — ${err.message}`, 'err');
+    App.updateStatus();
+    App.refresh();
   });
 
-  U.$('#btn-login').addEventListener('click', async () => {
-    const box = U.$('#clientid-box');
-    if (!box.hidden) {
-      const id = U.$('#clientid').value.trim();
-      if (!/\.apps\.googleusercontent\.com$/.test(id)) return showLogin('Client ID inválido: deve terminar com .apps.googleusercontent.com');
-      GoogleApi.setClientId(id);
-    }
-    try {
-      await GoogleApi.signIn('select_account');
-      await startSession();
-    } catch (e) {
-      showLogin(e.message);
-    }
+  U.$('#backend-save').addEventListener('click', () => {
+    const u = U.$('#backend-url').value.trim();
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(u)) { App.showLogin('URL inválida. Ela começa com https://script.google.com/macros/s/ e termina com /exec.'); return; }
+    Auth.setBackend(u);
+    App.showLogin();
   });
-
-  U.$('#btn-change-client').addEventListener('click', () => {
-    GoogleApi.clearClientId();
-    showLogin();
-  });
-
-  U.$('#btn-logout').addEventListener('click', async () => {
-    if (!(await UI.confirm('Sair da conta Google neste navegador?', 'Sair'))) return;
-    GoogleApi.signOut();
-    location.hash = '';
-    location.reload();
-  });
-
+  U.$('#backend-change').addEventListener('click', (e) => { e.preventDefault(); Auth.clearBackend(); App.showLogin(); });
+  U.$('#btn-logout').addEventListener('click', () => App.logout());
+  U.$('#btn-menu').addEventListener('click', () => App.toggleMenu(true));
+  U.$('#sb-overlay').addEventListener('click', () => App.toggleMenu(false));
+  U.$('#status-pill').addEventListener('click', () => App.pendencias());
   U.$('#btn-sync').addEventListener('click', async () => {
-    UI.loading('Recarregando dados da planilha...');
-    try { await Db.reload(); await App.loadLogo(); Router.go(); UI.toast('Dados atualizados.'); }
-    catch (e) { UI.toast('Erro: ' + e.message, 'err'); }
-    finally { UI.loading(false); }
+    UI.loading('Atualizando…');
+    try { await Api.call('bootstrap', {}, { tries: 2 }); await Api.flush(); App.applyBrand(); App.go(); UI.toast('Dados atualizados.'); }
+    catch (e) { if (e.codigo !== 'SESSAO') UI.toast(e.message, 'err'); }
+    finally { UI.loading(false); App.updateStatus(); }
   });
-
-  window.addEventListener('hashchange', () => { if (!U.$('#app').hidden) Router.go(); });
+  window.addEventListener('hashchange', () => { if (!U.$('#app').hidden) App.go(); });
   window.addEventListener('afterprint', () => { U.$('#print-area').innerHTML = ''; });
+  Store.on(U.debounce(() => { if (!U.$('#app').hidden) App.renderNav(); }, 100));
 
-  if (GoogleApi.restore()) {
-    startSession().catch((e) => showLogin(e.message));
+  if (Auth.restore() && Auth.backendUrl()) {
+    UI.loading('Carregando…');
+    Api.call('bootstrap', {}, { tries: 2 })
+      .then((j) => { Auth.setUser(j.user); App.start(); })
+      .catch((e) => App.showLogin(e.codigo === 'SESSAO' ? e.message : (e.codigo === 'REDE' ? 'Sem conexão com o servidor. Verifique a internet.' : e.message)))
+      .finally(() => UI.loading(false));
   } else {
-    showLogin();
+    App.showLogin();
   }
 }
-
 document.addEventListener('DOMContentLoaded', boot);

@@ -1,344 +1,352 @@
 /* =========================================================================
- * pdv.js — Frente de caixa: carrinho, cobrança, baixa de estoque, CMV,
- * cupom térmico e recibo por WhatsApp.
+ * pdv.js — Vender / lançar fiado: catálogo, carrinho, cliente, item avulso,
+ * cobrança (camada PaymentService), gravação no servidor com chave única
+ * (sem duplicidade mesmo se a internet cair) e cupom / WhatsApp.
  * ========================================================================= */
 const Pdv = {
   cart: [],
   desconto: 0,
+  clienteId: '',
+  obs: '',
   busca: '',
   categoria: '',
   view: null,
 
-  produtosAtivos() {
-    return Db.data.Produtos.filter((p) => String(p.ativo) !== 'false' && p.ativo !== false);
+  produtosAtivos() { return Store.data.Produtos.filter((p) => U.isTrue(p.ativo)); },
+
+  async iniciarFiado(clienteId) {
+    let id = clienteId;
+    if (!id) id = await Fiados.escolherCliente({ titulo: 'Lançar fiado para…' });
+    if (!id) return;
+    this.clienteId = id;
+    if (location.hash !== '#/vender') location.hash = '#/vender';
+    else App.go();
+    const c = Fiados.cliente(id);
+    if (c) UI.toast(`Fiado para ${c.apelido || c.nome}: escolha os produtos.`);
   },
 
   render(view) {
     this.view = view;
-    const labels = PaymentService.LABELS;
+    const c = this.clienteId ? Fiados.cliente(this.clienteId) : null;
+    U.$('#page-sub').textContent = c ? `Cliente: ${Fiados.nomeExib(c)}` : 'Toque nos produtos para adicionar';
+    const cats = [...new Set(this.produtosAtivos().map((p) => p.categoria).filter(Boolean))].sort();
     view.innerHTML = `
       <div class="pdv">
-        <section class="card pdv-products">
-          <div class="pdv-search">
-            <input id="pdv-search" type="search" placeholder="Buscar produto e Enter para adicionar" value="${U.esc(this.busca)}" autocomplete="off">
+        <section class="pdv-catalog">
+          <div class="toolbar">
+            <div class="search">${UI.icon('search')}<input type="search" data-q placeholder="Buscar produto (Enter adiciona o primeiro)" value="${U.esc(this.busca)}" autocomplete="off"></div>
           </div>
-          <div id="pdv-cats" class="chips"></div>
-          <div id="pdv-grid" class="grid-products"></div>
+          ${cats.length ? `<div class="chips mb"><button class="chip ${!this.categoria ? 'active' : ''}" data-cat="">Todos</button>${cats.map((x) => `<button class="chip ${this.categoria === x ? 'active' : ''}" data-cat="${U.esc(x)}">${U.esc(x)}</button>`).join('')}</div>` : ''}
+          <div class="products" data-grid></div>
         </section>
-        <aside class="card pdv-cart">
-          <h3>Venda atual</h3>
-          <div id="pdv-items" class="cart-items"></div>
-          <label class="field inline"><span>Desconto (R$)</span>
-            <input id="pdv-desc" type="number" step="0.01" min="0" inputmode="decimal" value="${this.desconto ? this.desconto.toFixed(2) : ''}"></label>
-          <div class="totals">
-            <div><span>Subtotal</span><b id="pdv-sub">R$ 0,00</b></div>
-            <div><span>Desconto</span><b id="pdv-dsc">R$ 0,00</b></div>
-            <div class="total"><span>Total</span><b id="pdv-tot">R$ 0,00</b></div>
-          </div>
-          <div class="pay-buttons">
-            ${Object.keys(labels).map((m) => `<button class="btn pay pay-${m}" data-method="${m}">${this.icon(m)} ${labels[m]}</button>`).join('')}
-          </div>
-          <button id="pdv-clear" class="btn ghost full">Limpar venda</button>
-        </aside>
-      </div>`;
-
-    const search = U.$('#pdv-search', view);
-    search.addEventListener('input', () => { this.busca = search.value; this.renderGrid(); });
-    search.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        const first = this.filtrados()[0];
-        if (first) { this.add(first); search.value = ''; this.busca = ''; this.renderGrid(); }
-      }
+        <aside class="card cart cart-desktop" data-cart></aside>
+      </div>
+      <div class="mobile-cart-bar" data-mbar></div>`;
+    const q = U.$('[data-q]', view);
+    q.addEventListener('input', U.debounce(() => { this.busca = q.value; this.grid(); }, 80));
+    q.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { const p = this.filtrados()[0]; if (p) { this.add(p); q.value = ''; this.busca = ''; this.grid(); } }
     });
-    U.$('#pdv-desc', view).addEventListener('input', (e) => { this.desconto = Math.max(0, U.num(e.target.value)); this.renderTotals(); });
-    U.$('#pdv-clear', view).addEventListener('click', async () => {
-      if (this.cart.length && !(await UI.confirm('Limpar todos os itens da venda?', 'Limpar'))) return;
-      this.limpar();
-    });
-    U.$$('[data-method]', view).forEach((b) => b.addEventListener('click', () => this.finalizar(b.dataset.method)));
-
-    this.renderCats();
-    this.renderGrid();
-    this.renderCart();
-    if (!this.produtosAtivos().length) {
-      U.$('#pdv-grid', view).innerHTML = `<p class="muted">Nenhum produto cadastrado. <a href="#/estoque">Cadastre em Estoque</a>.</p>`;
-    }
-    setTimeout(() => search.focus(), 50);
-  },
-
-  icon(m) {
-    return ({ dinheiro: '💵', pix: '⚡', debito: '💳', credito: '💳', caderneta: '📒' })[m] || '';
+    U.$$('[data-cat]', view).forEach((b) => b.addEventListener('click', () => { this.categoria = b.dataset.cat; this.render(view); }));
+    this.grid();
+    this.drawCart();
+    if (window.matchMedia('(min-width: 1024px)').matches) setTimeout(() => q.focus(), 60);
   },
 
   filtrados() {
-    const q = U.stripAccents(this.busca.toLowerCase().trim());
+    const t = U.norm(this.busca);
     return this.produtosAtivos()
       .filter((p) => !this.categoria || p.categoria === this.categoria)
-      .filter((p) => !q || U.stripAccents(String(p.nome).toLowerCase()).includes(q) || String(p.id).toLowerCase() === q)
+      .filter((p) => !t || U.norm(p.nome).includes(t) || U.norm(p.categoria).includes(t))
       .sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
   },
 
-  renderCats() {
-    const cats = [...new Set(this.produtosAtivos().map((p) => p.categoria).filter(Boolean))].sort();
-    const el = U.$('#pdv-cats', this.view);
-    el.innerHTML = [`<button class="chip ${!this.categoria ? 'active' : ''}" data-cat="">Todos</button>`]
-      .concat(cats.map((c) => `<button class="chip ${this.categoria === c ? 'active' : ''}" data-cat="${U.esc(c)}">${U.esc(c)}</button>`)).join('');
-    U.$$('[data-cat]', el).forEach((b) => b.addEventListener('click', () => { this.categoria = b.dataset.cat; this.renderCats(); this.renderGrid(); }));
-  },
-
-  renderGrid() {
-    const el = U.$('#pdv-grid', this.view);
+  grid() {
+    const el = U.$('[data-grid]', this.view);
+    if (!el) return;
     const list = this.filtrados();
+    const qtdNoCarrinho = (id) => this.cart.filter((i) => i.produtoId === id).reduce((s, i) => s + i.quantidade, 0);
     el.innerHTML = list.map((p) => {
-      const est = p.tipo === 'revenda' ? `<small class="${U.num(p.estoque) <= U.num(p.estoqueMin) ? 'warn' : 'muted'}">Est.: ${U.qty(p.estoque)} ${U.esc(p.unidade)}</small>` : `<small class="muted">Fabricado</small>`;
+      const q = qtdNoCarrinho(p.id);
+      const baixo = p.tipo === 'revenda' && U.num(p.estoque) <= U.num(p.estoqueMin);
       return `<button class="product" data-id="${U.esc(p.id)}">
-          <span class="p-name">${U.esc(p.nome)}</span>
-          <span class="p-price">${U.money(p.preco)}${p.unidade === 'kg' ? '/kg' : ''}</span>${est}
-        </button>`;
-    }).join('') || (this.produtosAtivos().length ? '<p class="muted">Nenhum produto encontrado.</p>' : '');
-    U.$$('.product', el).forEach((b) => b.addEventListener('click', () => {
-      const p = Estoque.produto(b.dataset.id);
-      if (p) this.add(p);
-    }));
+        ${q ? `<span class="p-qty">${U.qty(q)}</span>` : ''}
+        ${p.categoria ? `<span class="p-cat">${U.esc(p.categoria)}</span>` : ''}
+        <span class="p-name">${U.esc(p.nome)}</span>
+        <span class="p-foot"><span class="p-price">${U.money(p.preco)}${p.unidade === 'kg' ? '<small class="muted">/kg</small>' : ''}</span>
+        ${p.tipo === 'revenda' ? `<span class="xs ${baixo ? 'neg b' : 'muted'}">${U.qty(p.estoque)} ${U.esc(p.unidade)}</span>` : ''}</span></button>`;
+    }).join('') + `<button class="product avulso" data-avulso>${UI.icon('plus', 'lg')}<span class="b">Item avulso</span><span class="xs">valor livre com justificativa</span></button>`;
+    if (!this.produtosAtivos().length) el.insertAdjacentHTML('afterbegin', `<div style="grid-column:1/-1">${UI.empty('package', 'Nenhum produto cadastrado', Store.isAdmin() ? '<a href="#/estoque">Cadastre os produtos e preços</a>.' : 'Peça ao administrador para cadastrar os produtos.')}</div>`);
+    U.$$('[data-id]', el).forEach((b) => b.addEventListener('click', () => { const p = Store.data.Produtos.find((x) => x.id === b.dataset.id); if (p) this.add(p); }));
+    U.$('[data-avulso]', el).addEventListener('click', () => this.avulso());
   },
 
   async add(p) {
-    let qtd = 1;
     if (p.unidade === 'kg') {
       const r = await UI.modal({
-        title: `${p.nome} — ${U.money(p.preco)}/kg`,
-        body: `<label class="field"><span>Peso (kg) — ex.: 0,350</span><input name="peso" type="number" step="0.001" min="0.001" inputmode="decimal"></label>
-               <p>Valor: <b data-val>${U.money(0)}</b></p>`,
-        actions: [{ label: 'Cancelar', value: null }, { label: 'Adicionar', value: 'ok', cls: 'primary' }],
-        onOpen(el) {
-          const i = el.querySelector('[name=peso]');
-          i.addEventListener('input', () => { el.querySelector('[data-val]').textContent = U.money(U.num(i.value) * U.num(p.preco)); });
-        },
+        title: `${p.nome} — ${U.money(p.preco)}/kg`, icon: 'tag',
+        body: `<label class="field"><span>Peso (kg)</span><input name="peso" class="input-money" type="number" step="0.001" min="0.001" inputmode="decimal" placeholder="0,000"></label><p class="b">Valor: <span data-v>${U.money(0)}</span></p>`,
+        actions: [{ label: 'Cancelar', value: null }, { label: 'Adicionar', value: 'ok', cls: 'btn-primary' }],
+        onOpen(el) { const i = el.querySelector('[name=peso]'); i.addEventListener('input', () => { el.querySelector('[data-v]').textContent = U.money(U.num(i.value) * U.num(p.preco)); }); setTimeout(() => i.focus(), 60); },
         validate(el) { return U.num(el.querySelector('[name=peso]').value) > 0 ? '' : 'Informe o peso.'; }
       });
       if (!r) return;
-      qtd = U.round(U.num(r.data.peso), 3);
-      this.cart.push({ produtoId: p.id, nome: p.nome, unidade: p.unidade, preco: U.num(p.preco), quantidade: qtd });
+      this.cart.push({ key: U.uid('L'), produtoId: p.id, nome: p.nome, unidade: 'kg', preco: U.num(p.preco), quantidade: U.round(U.num(r.data.peso), 3) });
     } else {
-      const item = this.cart.find((i) => i.produtoId === p.id);
-      if (item) item.quantidade += 1;
-      else this.cart.push({ produtoId: p.id, nome: p.nome, unidade: p.unidade, preco: U.num(p.preco), quantidade: 1 });
+      const it = this.cart.find((i) => i.produtoId === p.id && !i.avulso);
+      if (it) it.quantidade += 1;
+      else this.cart.push({ key: U.uid('L'), produtoId: p.id, nome: p.nome, unidade: p.unidade || 'un', preco: U.num(p.preco), quantidade: 1 });
     }
-    this.renderCart();
+    if (navigator.vibrate) navigator.vibrate(12);
+    this.grid();
+    this.drawCart();
+  },
+
+  async avulso() {
+    const r = await UI.modal({
+      title: 'Item avulso', icon: 'plus',
+      body: `${UI.field('Descrição', 'descricao', '', 'maxlength="80" autocomplete="off"')}
+        <div class="grid2">${UI.field('Valor unitário (R$)', 'preco', '', 'type="number" step="0.01" min="0.01" inputmode="decimal"')}${UI.field('Quantidade', 'quantidade', '1', 'type="number" step="1" min="1" inputmode="numeric"')}</div>
+        ${UI.textarea('Justificativa', 'justificativa', '', 'rows="2" maxlength="200"', 'Obrigatória: por que o item não está no cadastro? Fica no histórico.')}`,
+      actions: [{ label: 'Cancelar', value: null }, { label: 'Adicionar', value: 'ok', cls: 'btn-primary' }],
+      validate(el) {
+        if (!el.querySelector('[name=descricao]').value.trim()) return 'Informe a descrição.';
+        if (U.num(el.querySelector('[name=preco]').value) <= 0) return 'Informe o valor.';
+        if (U.num(el.querySelector('[name=quantidade]').value) <= 0) return 'Informe a quantidade.';
+        return el.querySelector('[name=justificativa]').value.trim().length < 5 ? 'Escreva a justificativa (mínimo 5 caracteres).' : '';
+      }
+    });
+    if (!r) return;
+    this.cart.push({ key: U.uid('L'), avulso: true, nome: r.data.descricao.trim(), unidade: 'un', preco: U.r2(U.num(r.data.preco)), quantidade: Math.round(U.num(r.data.quantidade)), justificativa: r.data.justificativa.trim() });
+    this.drawCart();
   },
 
   subtotal() { return U.r2(this.cart.reduce((s, i) => s + U.r2(i.preco * i.quantidade), 0)); },
-  total() { return U.r2(Math.max(0, this.subtotal() - Math.min(this.desconto, this.subtotal()))); },
+  total() { const s = this.subtotal(); return U.r2(Math.max(0, s - Math.min(U.num(this.desconto), s))); },
 
-  renderCart() {
-    const el = U.$('#pdv-items', this.view);
-    if (!el) return;
-    el.innerHTML = this.cart.length ? this.cart.map((i, idx) => `
-      <div class="cart-item">
-        <div class="ci-name">${U.esc(i.nome)}<small class="muted">${U.money(i.preco)}${i.unidade === 'kg' ? '/kg' : ''}</small></div>
-        <div class="ci-qty">
-          ${i.unidade === 'kg'
-            ? `<input type="number" step="0.001" min="0.001" value="${i.quantidade}" data-w="${idx}" class="w-input" aria-label="Peso em kg"> kg`
-            : `<button class="icon-btn" data-dec="${idx}" aria-label="Diminuir">−</button><b>${i.quantidade}</b><button class="icon-btn" data-inc="${idx}" aria-label="Aumentar">+</button>`}
-        </div>
-        <div class="ci-total">${U.money(i.preco * i.quantidade)}</div>
-        <button class="icon-btn danger" data-del="${idx}" aria-label="Remover">✕</button>
-      </div>`).join('') : '<p class="muted">Toque nos produtos para adicionar.</p>';
-    U.$$('[data-inc]', el).forEach((b) => b.addEventListener('click', () => { this.cart[+b.dataset.inc].quantidade += 1; this.renderCart(); }));
-    U.$$('[data-dec]', el).forEach((b) => b.addEventListener('click', () => {
-      const it = this.cart[+b.dataset.dec];
-      it.quantidade -= 1;
-      if (it.quantidade <= 0) this.cart.splice(+b.dataset.dec, 1);
-      this.renderCart();
-    }));
-    U.$$('[data-w]', el).forEach((inp) => inp.addEventListener('change', () => {
-      const v = U.round(U.num(inp.value), 3);
-      if (v > 0) this.cart[+inp.dataset.w].quantidade = v;
-      this.renderCart();
-    }));
-    U.$$('[data-del]', el).forEach((b) => b.addEventListener('click', () => { this.cart.splice(+b.dataset.del, 1); this.renderCart(); }));
-    this.renderTotals();
-  },
-
-  renderTotals() {
-    if (!this.view) return;
-    const sub = this.subtotal();
-    const d = Math.min(this.desconto, sub);
-    U.$('#pdv-sub', this.view).textContent = U.money(sub);
-    U.$('#pdv-dsc', this.view).textContent = U.money(d);
-    U.$('#pdv-tot', this.view).textContent = U.money(this.total());
-  },
-
-  limpar() {
-    this.cart = [];
-    this.desconto = 0;
-    const d = U.$('#pdv-desc', this.view);
-    if (d) d.value = '';
-    this.renderCart();
-  },
-
-  async finalizar(method) {
-    if (!this.cart.length) return UI.toast('Adicione itens à venda.', 'err');
-    const subtotal = this.subtotal();
-    const desconto = U.r2(Math.min(this.desconto, subtotal));
+  avisoCliente(c) {
+    if (!c) return '';
+    const r = Fiados.resumo(c);
     const total = this.total();
-    if (total <= 0) return UI.toast('Total da venda deve ser maior que zero.', 'err');
-
-    let clienteId = '';
-    let override = false;
-    if (method === 'caderneta') {
-      const esc = await Caderneta.escolherCliente(total);
-      if (!esc) return;
-      clienteId = esc.clienteId;
-      override = esc.override;
+    const msgs = [];
+    if (U.isTrue(c.bloqueado)) msgs.push(['danger', 'Cliente bloqueado para fiado' + (c.motivoBloqueio ? ': ' + c.motivoBloqueio : '')]);
+    if (r.vencido > 0) msgs.push(['danger', `${U.money(r.vencido)} vencido há ${r.diasVencido} dia(s)`]);
+    if (r.limite !== null) {
+      const depois = r.saldo + total;
+      const pct = r.limite > 0 ? depois / r.limite * 100 : 999;
+      if (depois > r.limite + 0.004) msgs.push(['danger', `Com esta compra passa do limite (${U.money(depois)} de ${U.money(r.limite)})`]);
+      else if (pct >= (U.num(Store.config.alertaLimitePct) || 80)) msgs.push(['warning', `Vai usar ${Math.round(pct)}% do limite (${U.money(depois)} de ${U.money(r.limite)})`]);
     }
+    return msgs.map(([t, m]) => `<div class="alert alert-${t}" style="margin:.5rem 0 0">${UI.icon('alert', 'sm')}<span class="small">${U.esc(m)}</span></div>`).join('');
+  },
 
-    let faltas;
-    try { faltas = Estoque.verificar(this.cart); }
-    catch (e) { return UI.toast(e.message, 'err'); }
-    if (faltas.length && !(await UI.confirm('Estoque insuficiente:\n\n' + faltas.join('\n') + '\n\nVender assim mesmo? (o estoque ficará negativo)', 'Vender mesmo assim'))) return;
+  cartHtml() {
+    const c = this.clienteId ? Fiados.cliente(this.clienteId) : null;
+    const r = c ? Fiados.resumo(c) : null;
+    const formas = Store.formasAtivas();
+    const vazio = !this.cart.length;
+    return `
+      <div class="card-h"><h3>${UI.icon('cart')} Venda atual</h3>${vazio ? '' : `<button class="btn btn-sm btn-ghost" data-clear>${UI.icon('x', 'sm')}Limpar</button>`}</div>
+      <div class="card-b">
+        <div class="cart-client ${c ? 'set' : ''}" data-cli>
+          ${c ? UI.avatar(c.nome) : `<div class="kpi-ico" style="width:40px;height:40px">${UI.icon('user')}</div>`}
+          <div class="grow">${c ? `<b>${U.esc(Fiados.nomeExib(c))}</b><div class="xs muted">saldo ${U.money(r.saldo)}${r.limite !== null ? ' · disponível ' + U.money(Math.max(0, r.limite - r.saldo)) : ' · sem limite'}</div>` : '<b>Cliente (opcional)</b><div class="xs muted">obrigatório para fiado</div>'}</div>
+          ${c ? `<button class="btn btn-ghost btn-icon btn-sm" data-unset aria-label="Remover cliente">${UI.icon('x')}</button>` : UI.icon('chevron')}
+        </div>
+        ${this.avisoCliente(c)}
+        <div class="mt-s">${vazio ? UI.empty('cart', 'Carrinho vazio', 'Toque nos produtos para adicionar.') : this.cart.map((i, idx) => `
+          <div class="cart-line">
+            <div class="n">${U.esc(i.nome)}<small>${U.money(i.preco)}${i.unidade === 'kg' ? '/kg' : ''}${i.avulso ? ' · avulso' : ''}</small></div>
+            ${i.unidade === 'kg' ? `<div class="qty"><input type="number" step="0.001" min="0.001" value="${i.quantidade}" data-w="${idx}" aria-label="Peso"><span class="xs muted" style="padding-right:.5rem">kg</span></div>`
+              : `<div class="qty"><button data-dec="${idx}" aria-label="Menos">${UI.icon(i.quantidade > 1 ? 'minus' : 'x', 'sm')}</button><b>${i.quantidade}</b><button data-inc="${idx}" aria-label="Mais">${UI.icon('plus', 'sm')}</button></div>`}
+            <div class="r b nowrap">${U.money(i.preco * i.quantidade)}</div>
+          </div>`).join('')}</div>
+        ${vazio ? '' : `<div class="grid2 mt-s" style="gap:0 .6rem">
+          <label class="field" style="margin:0"><span>Desconto (R$)</span><input type="number" step="0.01" min="0" inputmode="decimal" data-desc value="${this.desconto ? U.num(this.desconto).toFixed(2) : ''}"></label>
+          <label class="field" style="margin:0"><span>Observação</span><input data-obs maxlength="200" value="${U.esc(this.obs)}"></label></div>`}
+      </div>
+      <div class="cart-sum">
+        <div class="line"><span>Subtotal</span><span>${U.money(this.subtotal())}</span></div>
+        ${U.num(this.desconto) ? `<div class="line"><span>Desconto</span><span>− ${U.money(Math.min(U.num(this.desconto), this.subtotal()))}</span></div>` : ''}
+        <div class="total"><span>Total</span><span>${U.money(this.total())}</span></div>
+        <div class="pay-grid">
+          <button class="btn pay-btn fiado btn-lg" data-pay="fiado" ${vazio ? 'disabled' : ''}>${UI.icon('book')}Lançar no fiado${c ? '' : ' (escolher cliente)'}</button>
+          ${formas.map((f) => `<button class="btn pay-btn" data-pay="${U.esc(f.id)}" ${vazio ? 'disabled' : ''}>${UI.icon({ dinheiro: 'cash', pix: 'qr', cartao: 'card' }[f.tipo] || 'wallet')}${U.esc(f.nome)}</button>`).join('')}
+        </div>
+      </div>`;
+  },
 
-    const saleId = U.uid('V');
-    let pag;
-    try {
-      pag = await PaymentService.charge(method, { amount: total, clienteId, override, saleId });
-    } catch (e) {
-      return UI.toast(e.message, 'err');
+  bindCart(root, onChange) {
+    const redraw = () => { this.drawCart(); this.grid(); if (onChange) onChange(); };
+    const on = (sel, ev, fn) => U.$$(sel, root).forEach((x) => x.addEventListener(ev, (e) => fn(x, e)));
+    on('[data-inc]', 'click', (b) => { this.cart[+b.dataset.inc].quantidade += 1; redraw(); });
+    on('[data-dec]', 'click', (b) => { const it = this.cart[+b.dataset.dec]; it.quantidade -= 1; if (it.quantidade <= 0) this.cart.splice(+b.dataset.dec, 1); redraw(); });
+    on('[data-w]', 'change', (b) => { const v = U.round(U.num(b.value), 3); if (v > 0) this.cart[+b.dataset.w].quantidade = v; redraw(); });
+    on('[data-desc]', 'change', (b) => { this.desconto = Math.max(0, U.num(b.value)); redraw(); });
+    on('[data-obs]', 'input', (b) => { this.obs = b.value; });
+    on('[data-clear]', 'click', async () => { if (await UI.confirm('Limpar todos os itens?', 'Limpar')) { this.limpar(); redraw(); } });
+    on('[data-unset]', 'click', (b, e) => { e.stopPropagation(); this.clienteId = ''; redraw(); U.$('#page-sub').textContent = ''; });
+    on('[data-cli]', 'click', async () => { const id = await Fiados.escolherCliente({ titulo: 'Cliente da venda' }); if (id) { this.clienteId = id; redraw(); } });
+    on('[data-pay]', 'click', (b) => { if (onChange) onChange('close'); this.finalizar(b.dataset.pay); });
+  },
+
+  drawCart() {
+    const el = this.view && U.$('[data-cart]', this.view);
+    if (el) { el.innerHTML = this.cartHtml(); this.bindCart(el); }
+    const bar = this.view && U.$('[data-mbar]', this.view);
+    if (bar) {
+      const n = this.cart.reduce((s, i) => s + (i.unidade === 'kg' ? 1 : i.quantidade), 0);
+      bar.hidden = !this.cart.length && !this.clienteId;
+      bar.innerHTML = `<div class="grow"><small>${n} ite${n === 1 ? 'm' : 'ns'}${this.clienteId ? ' · ' + U.esc((Fiados.cliente(this.clienteId) || {}).nome || '') : ''}</small><b>${U.money(this.total())}</b></div><button class="btn btn-primary">Ver carrinho ${UI.icon('chevron', 'sm')}</button>`;
+      bar.onclick = () => this.abrirCarrinhoMobile();
     }
-    if (!pag) return;
+  },
 
-    const data = U.localIso();
-    const itens = this.cart.map((i) => {
-      const p = Estoque.produto(i.produtoId);
-      const custoUn = p ? Estoque.custoUnitario(p) : 0;
-      return {
-        vendaId: saleId, data, produtoId: i.produtoId, nome: i.nome,
-        quantidade: i.quantidade, unidade: i.unidade, preco: i.preco,
-        total: U.r2(i.preco * i.quantidade), cmv: U.r2(custoUn * i.quantidade)
-      };
-    });
-    const cmv = U.r2(itens.reduce((s, i) => s + i.cmv, 0));
-    const venda = {
-      id: saleId, data, clienteId, forma: method,
-      subtotal, desconto, bruto: total, taxa: pag.taxa, liquido: pag.liquido, cmv,
-      recebido: method === 'dinheiro' ? pag.recebido : (method === 'caderneta' ? 0 : total),
-      troco: pag.troco, vencimento: pag.vencimento,
-      transacao: pag.transacao + (pag.parcelas > 1 ? ` ${pag.parcelas}x` : ''),
-      operador: (App.user && App.user.email) || ''
-    };
-
-    UI.loading('Salvando venda na planilha...');
-    try {
-      Estoque.baixar(this.cart);
-      await Db.append('Vendas', [venda]);
-      await Db.append('Itens', itens);
-      if (method === 'caderneta') {
-        await Db.append('Caderneta', [{
-          id: U.uid('C'), data, clienteId, tipo: 'DEBITO', valor: total, taxa: 0, vendaId: saleId,
-          vencimento: pag.vencimento, forma: 'caderneta', comprovante: '', obs: `Venda ${U.shortId(saleId)}`
-        }]);
+  abrirCarrinhoMobile() {
+    UI.modal({
+      title: 'Carrinho', icon: 'cart', actions: [],
+      body: '<div data-mc class="card" style="border:0;box-shadow:none;margin:0 -1.25rem"></div>',
+      onOpen: (el, { close }) => {
+        const box = el.querySelector('[data-mc]');
+        const draw = () => { box.innerHTML = this.cartHtml(); this.bindCart(box, (s) => (s === 'close' ? close(null) : draw())); };
+        draw();
       }
-      await Db.save('Produtos', 'Insumos');
-    } catch (e) {
-      UI.loading(false);
-      await UI.modal({
-        title: 'Erro ao salvar',
-        body: `<p class="error-text">${U.esc(e.message)}</p><p>A venda pode ter sido salva parcialmente. Use ⟳ (recarregar) e confira a planilha antes de repetir.</p>`
+    });
+  },
+
+  limpar() { this.cart = []; this.desconto = 0; this.obs = ''; this.clienteId = ''; },
+
+  async finalizar(formaId) {
+    if (!this.cart.length) return UI.toast('Adicione itens.', 'err');
+    const total = this.total();
+    if (total <= 0) return UI.toast('O total precisa ser maior que zero.', 'err');
+    if (formaId === 'fiado' && !this.clienteId) {
+      const id = await Fiados.escolherCliente({ titulo: 'Fiado para qual cliente?' });
+      if (!id) return;
+      this.clienteId = id;
+      this.drawCart();
+    }
+    const c = this.clienteId ? Fiados.cliente(this.clienteId) : null;
+    if (formaId === 'fiado') {
+      const its = this.cart.map((i) => `<tr><td>${U.qty(i.quantidade)} × ${U.esc(i.nome)}</td><td class="r">${U.money(i.preco * i.quantidade)}</td></tr>`).join('');
+      const ok = await UI.modal({
+        title: 'Confirmar fiado', icon: 'book',
+        body: `<div class="client-head">${UI.avatar(c.nome)}<div class="info"><b>${U.esc(Fiados.nomeExib(c))}</b><div class="xs muted">saldo atual ${U.money(Fiados.saldo(c.id))}</div></div></div>
+          ${this.avisoCliente(c)}
+          <table class="table compact mt"><tbody>${its}</tbody><tfoot><tr><td>Total</td><td class="r">${U.money(total)}</td></tr></tfoot></table>
+          <p class="small muted mt-s">Saldo após a compra: <b>${U.money(Fiados.saldo(c.id) + total)}</b>${String(c.prazoDias ?? '') !== '' || Store.config.prazoPadrao ? ` · vencimento ${U.fmtDate(U.addDays(U.today(), Math.round(U.num(String(c.prazoDias ?? '') !== '' ? c.prazoDias : Store.config.prazoPadrao))))}` : ''}</p>`,
+        actions: [{ label: 'Voltar', value: null }, { label: 'Confirmar fiado', value: 'ok', cls: 'btn-primary btn-lg', icon: 'check' }]
       });
+      if (!ok) return;
+    }
+    const saleId = U.uid('S');
+    let pagamento = {};
+    if (formaId !== 'fiado') {
+      try { pagamento = await PaymentService.collect(formaId, { amount: total, saleId }); }
+      catch (e) { return UI.toast(e.message, 'err'); }
+      if (!pagamento) return;
+    }
+    const payload = {
+      forma: formaId, clienteId: this.clienteId || '', desconto: U.r2(Math.min(U.num(this.desconto), this.subtotal())), obs: this.obs, pagamento,
+      itens: this.cart.map((i) => (i.avulso ? { avulso: true, descricao: i.nome, preco: i.preco, quantidade: i.quantidade, justificativa: i.justificativa } : { produtoId: i.produtoId, nome: i.nome, quantidade: i.quantidade }))
+    };
+    const desc = `${formaId === 'fiado' ? 'Fiado' : 'Venda'} ${U.money(total)}${c ? ' — ' + c.nome : ''}`;
+    const j = await Ops.run('registrarVenda', payload, { loading: 'Gravando…', queue: true, descricao: desc });
+    if (!j) return;
+    const snapshot = this.cart.slice();
+    this.limpar();
+    this.render(this.view);
+    U.$('#page-sub').textContent = 'Toque nos produtos para adicionar';
+    if (j.queued) {
+      await UI.modal({ title: 'Guardado para envio', icon: 'wifiOff', body: `<p>A internet caiu, mas o lançamento <b>${U.esc(desc)}</b> ficou guardado neste aparelho e será gravado automaticamente quando a conexão voltar.</p><div class="alert alert-warning">${UI.icon('alert')}<span>Não lance de novo: o sistema reconhece a mesma operação e não duplica.</span></div>`, actions: [{ label: 'Entendi', value: null, cls: 'btn-primary' }] });
+      void snapshot;
       return;
     }
-    UI.loading(false);
-    this.limpar();
-    this.renderGrid();
-    await this.posVenda(venda, itens);
+    this.posVenda(j.venda, Fiados.itens(j.venda.id));
   },
 
   async posVenda(venda, itens) {
-    const cli = venda.clienteId ? Caderneta.cliente(venda.clienteId) : null;
-    const troco = venda.forma === 'dinheiro' && venda.troco > 0 ? `<p class="big-value">Troco: ${U.money(venda.troco)}</p>` : '';
-    const prazo = venda.forma === 'caderneta' ? `<p>Cliente: <b>${U.esc(cli ? cli.nome : '')}</b> — vencimento <b>${U.fmtDate(venda.vencimento)}</b><br>Saldo devedor: <b>${U.money(Caderneta.saldo(venda.clienteId))}</b></p>` : '';
-    if (venda.forma === 'caderneta') this.imprimirCupom(venda, itens);
-    const r = await UI.modal({
-      title: 'Venda concluída ✔',
-      body: `<p>${PaymentService.LABELS[venda.forma]} — <b>${U.money(venda.bruto)}</b></p>${troco}${prazo}`,
+    const c = venda.clienteId ? Fiados.cliente(venda.clienteId) : null;
+    const fiado = venda.forma === 'fiado';
+    await UI.modal({
+      title: fiado ? 'Fiado lançado' : 'Venda concluída', icon: 'check',
+      body: `<div class="big-value">${U.money(venda.total)}<small>${U.esc(Store.forma(venda.forma).nome)}${c ? ' · ' + U.esc(c.nome) : ''}</small></div>
+        ${venda.forma !== 'fiado' && U.num(venda.troco) > 0 ? `<div class="troco-box mb"><span>Troco</span><span>${U.money(venda.troco)}</span></div>` : ''}
+        ${fiado && c ? `<div class="stat-row"><div class="stat"><span>Saldo do cliente</span><b>${U.money(Fiados.saldo(c.id))}</b></div><div class="stat"><span>Vencimento</span><b>${venda.vencimento ? U.fmtDate(venda.vencimento) : '—'}</b></div></div>` : ''}
+        ${venda.autorizadoPor ? `<div class="alert alert-warning mt">${UI.icon('key')}<span>Exceção autorizada por ${U.esc(Store.usuarioNome(venda.autorizadoPor))}.</span></div>` : ''}`,
       actions: [
-        { label: 'Nova venda', value: null, cls: 'primary' },
-        { label: '🧾 Imprimir cupom', value: 'print', keepOpen: true },
-        { label: '📲 WhatsApp', value: 'wa', keepOpen: true }
+        { label: 'Comprovante', value: 'p', icon: 'printer', keepOpen: true },
+        ...(c || !fiado ? [{ label: 'WhatsApp', value: 'w', icon: 'whatsapp', keepOpen: true }] : []),
+        { label: 'Nova venda', value: null, cls: 'btn-primary' }
       ],
-      onAction: async (value) => {
-        if (value === 'print') this.imprimirCupom(venda, itens);
-        if (value === 'wa') await this.enviarWhatsApp(venda, itens);
+      onAction: async (v) => {
+        if (v === 'p') this.imprimirCupom(venda, itens);
+        if (v === 'w') await this.whatsapp(venda, itens);
       }
     });
-    return r;
   },
 
   cupomHtml(venda, itens) {
-    const e = App.empresa();
-    const cli = venda.clienteId ? Caderneta.cliente(venda.clienteId) : null;
-    let html = Printer.header();
-    html += `<div class="c-center c-bold">CUPOM NÃO FISCAL</div>`;
-    html += Printer.row(`Venda ${U.shortId(venda.id)}`, U.fmtDateTime(venda.data));
-    html += '<div class="c-sep"></div>';
+    const c = venda.clienteId ? Fiados.cliente(venda.clienteId) : null;
+    const fiado = venda.forma === 'fiado';
+    let h = Printer.header();
+    h += `<div class="c-center c-bold">${fiado ? 'COMPROVANTE DE COMPRA — FIADO' : 'CUPOM NÃO FISCAL'}</div>`;
+    h += Printer.row(`Nº ${U.shortId(venda.id)}`, U.fmtDateTime(venda.data));
+    h += Printer.row('Atendente', U.esc(Store.usuarioNome(venda.operador)));
+    if (venda.status === 'CANCELADA') h += `<div class="c-center c-bold">*** CANCELADO em ${U.fmtDateTime(venda.canceladoEm)} ***</div>`;
+    h += '<div class="c-sep"></div>';
     itens.forEach((i) => {
-      html += `<div class="c-item">${U.esc(i.nome)}</div>`;
-      html += Printer.row(`${U.qty(i.quantidade)} ${U.esc(i.unidade)} x ${U.money(i.preco)}`, U.money(i.total));
+      h += `<div class="c-item">${U.esc(i.nome)}${U.isTrue(i.avulso) || i.avulso === 'true' ? ' (avulso)' : ''}</div>`;
+      h += Printer.row(`${U.qty(i.quantidade)} ${U.esc(i.unidade)} × ${U.money(i.preco)}`, U.money(i.total));
     });
-    html += '<div class="c-sep"></div>';
-    html += Printer.row('Subtotal', U.money(venda.subtotal));
-    if (U.num(venda.desconto) > 0) html += Printer.row('Desconto', '-' + U.money(venda.desconto));
-    html += `<div class="c-row c-total"><span>TOTAL</span><span>${U.money(venda.bruto)}</span></div>`;
-    html += Printer.row('Pagamento', PaymentService.LABELS[venda.forma]);
-    if (venda.forma === 'dinheiro') {
-      html += Printer.row('Recebido', U.money(venda.recebido));
-      html += Printer.row('Troco', U.money(venda.troco));
-    }
-    if (venda.transacao) html += Printer.row('Transação', U.esc(venda.transacao));
-    if (venda.forma === 'caderneta' && cli) {
-      const saldo = Caderneta.saldo(cli.id);
-      html += '<div class="c-sep"></div>';
-      html += Printer.row('Cliente', U.esc(cli.nome));
-      html += Printer.row('Vencimento', U.fmtDate(venda.vencimento));
-      html += Printer.row('Saldo devedor', U.money(saldo));
-      html += Printer.row('Limite disponível', U.money(Math.max(0, U.num(cli.limite) - saldo)));
-      if (e.pixChave) {
-        try {
-          const qr = PaymentService.Pix.qrDataUrl(PaymentService.Pix.fromEmpresa(saldo, 'CAD' + cli.id), 160);
-          if (qr) html += `<div class="c-center"><div>Pague via PIX:</div><img class="c-qr" src="${qr}" alt="PIX"></div>`;
-        } catch (err) { /* sem chave válida: sem QR */ }
+    h += '<div class="c-sep"></div>' + Printer.row('Subtotal', U.money(venda.subtotal));
+    if (U.num(venda.desconto)) h += Printer.row('Desconto', '−' + U.money(venda.desconto));
+    h += `<div class="c-row c-total"><span>TOTAL</span><span>${U.money(venda.total)}</span></div>`;
+    h += Printer.row('Pagamento', U.esc(Store.forma(venda.forma).nome));
+    if (!fiado && Store.forma(venda.forma).tipo === 'dinheiro') h += Printer.row('Recebido', U.money(venda.recebido)) + Printer.row('Troco', U.money(venda.troco));
+    if (venda.transacao) h += Printer.row('Transação', U.esc(venda.transacao));
+    if (c) {
+      h += '<div class="c-sep"></div>' + Printer.row('Cliente', U.esc(c.nome));
+      if (fiado) {
+        const saldo = Fiados.saldo(c.id);
+        h += Printer.row('Vencimento', venda.vencimento ? U.fmtDate(venda.vencimento) : '—') + Printer.row('Saldo devedor atual', U.money(saldo));
+        if (Store.config.pixChave && saldo > 0) {
+          try { const qr = PaymentService.Pix.qrDataUrl(PaymentService.Pix.fromEmpresa(saldo, 'CAD' + c.id), 170); if (qr) h += `<div class="c-center"><div>Pague via PIX</div><img class="c-qr" src="${qr}" alt=""></div>`; } catch (e) { /* sem chave */ }
+        }
+        h += '<div class="c-sign">_____________________________<br>Assinatura do cliente</div>';
       }
-      html += '<div class="c-sign">_____________________________<br>Assinatura do cliente</div>';
     }
-    html += `<div class="c-sep"></div><div class="c-center">${U.esc(e.mensagemCupom)}</div>`;
-    return html;
+    if (Store.config.mensagemCupom) h += `<div class="c-sep"></div><div class="c-center">${U.esc(Store.config.mensagemCupom)}</div>`;
+    return h + Printer.footer();
   },
 
-  imprimirCupom(venda, itens) { Printer.print(this.cupomHtml(venda, itens)); },
+  imprimirCupom(venda, itens) { Printer.cupom(this.cupomHtml(venda, itens || Fiados.itens(venda.id))); },
 
-  async enviarWhatsApp(venda, itens) {
-    const cli = venda.clienteId ? Caderneta.cliente(venda.clienteId) : null;
-    let fone = cli ? cli.telefone : '';
-    if (!U.digits(fone)) {
+  async whatsapp(venda, itens) {
+    const c = venda.clienteId ? Fiados.cliente(venda.clienteId) : null;
+    let fone = c ? c.telefone : '';
+    if (U.digits(fone).length < 10) {
       const r = await UI.modal({
-        title: 'Enviar recibo por WhatsApp',
-        body: '<label class="field"><span>Celular com DDD</span><input name="fone" type="tel" inputmode="tel" placeholder="(11) 91234-5678"></label>',
-        actions: [{ label: 'Cancelar', value: null }, { label: 'Abrir WhatsApp', value: 'ok', cls: 'primary' }],
+        title: 'Enviar por WhatsApp', icon: 'whatsapp',
+        body: UI.field('Celular com DDD', 'fone', '', 'type="tel" inputmode="tel" autocomplete="off"'),
+        actions: [{ label: 'Cancelar', value: null }, { label: 'Abrir WhatsApp', value: 'ok', cls: 'btn-primary' }],
         validate(el) { return U.digits(el.querySelector('[name=fone]').value).length >= 10 ? '' : 'Informe o celular com DDD.'; }
       });
       if (!r) return;
       fone = r.data.fone;
     }
-    const e = App.empresa();
-    const linhas = itens.map((i) => `• ${U.qty(i.quantidade)} ${i.unidade} ${i.nome} — ${U.money(i.total)}`).join('\n');
-    let txt = `*${e.nome}*\nRecibo da venda ${U.shortId(venda.id)} — ${U.fmtDateTime(venda.data)}\n\n${linhas}\n`;
-    if (U.num(venda.desconto) > 0) txt += `Desconto: -${U.money(venda.desconto)}\n`;
-    txt += `*Total: ${U.money(venda.bruto)}*\nPagamento: ${PaymentService.LABELS[venda.forma]}\n`;
-    if (venda.forma === 'caderneta' && cli) {
-      txt += `\nCompra registrada na caderneta.\nVencimento: *${U.fmtDate(venda.vencimento)}*\nSaldo devedor: *${U.money(Caderneta.saldo(cli.id))}*\n`;
-      if (e.pixChave) txt += `Chave PIX para pagamento: ${e.pixChave}\n`;
+    const loja = Fiados.nomeLoja();
+    const fiado = venda.forma === 'fiado';
+    let t = `*${loja}* — ${fiado ? 'Comprovante de compra no fiado' : 'Recibo de compra'}\nNº ${U.shortId(venda.id)} · ${U.fmtDateTime(venda.data)}\n\n`;
+    t += itens.map((i) => `• ${U.qty(i.quantidade)} ${i.unidade} ${i.nome} — ${U.money(i.total)}`).join('\n');
+    if (U.num(venda.desconto)) t += `\nDesconto: −${U.money(venda.desconto)}`;
+    t += `\n*Total: ${U.money(venda.total)}* (${Store.forma(venda.forma).nome})`;
+    if (fiado && c) {
+      t += `\n\nSaldo devedor atual: *${U.money(Fiados.saldo(c.id))}*`;
+      if (venda.vencimento) t += `\nVencimento: ${U.fmtDate(venda.vencimento)}`;
+      if (Store.config.pixChave) t += `\nPIX para pagamento: ${Store.config.pixChave}`;
     }
-    txt += `\n${e.mensagemCupom}`;
-    window.open(U.waLink(fone, txt), '_blank', 'noopener');
+    t += `\n\nAtendido por ${Store.usuarioNome(venda.operador)}. ${Store.config.mensagemCupom || ''}`;
+    window.open(U.waLink(fone, t), '_blank', 'noopener');
   }
 };

@@ -1,304 +1,260 @@
 /* =========================================================================
- * googleApi.js — OAuth Google (GIS), Drive e Sheets via REST + camada Db.
- * Cada cliente (dono do negócio) usa a PRÓPRIA conta Google: a planilha e
- * a pasta de arquivos são criadas no Drive dele (BYOD, custo zero).
+ * googleApi.js — Login Google (ID token), cliente do servidor Apps Script,
+ * fila de operações sem internet (anti-duplicidade) e Store em memória.
  * ========================================================================= */
-const GoogleApi = (() => {
+
+class ApiError extends Error {
+  constructor(msg, codigo, extra) { super(msg); this.codigo = codigo || ''; this.extra = extra || null; }
+}
+
+/* ------------------------------ Autenticação ------------------------------ */
+const Auth = (() => {
   const C = window.APP_CONFIG;
-  const TOKEN_KEY = 'erp_pdv_token';
-  const CLIENT_KEY = 'erp_pdv_client_id';
-  const DRIVE = 'https://www.googleapis.com/drive/v3/files';
-  const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
+  const KEY = 'pdv_sessao_v2';
+  const BKEY = 'pdv_backend_v2';
+  let sessao = null;
 
-  let token = null;
-  let expiresAt = 0;
-  let reauthHandler = null;
-
-  function getClientId() {
-    return String(C.GOOGLE_CLIENT_ID || localStorage.getItem(CLIENT_KEY) || '').trim();
-  }
-  function setClientId(id) { localStorage.setItem(CLIENT_KEY, String(id || '').trim()); }
-  function clearClientId() { localStorage.removeItem(CLIENT_KEY); }
-  function hasFixedClientId() { return !!String(C.GOOGLE_CLIENT_ID || '').trim(); }
+  const backendUrl = () => String(C.BACKEND_URL || localStorage.getItem(BKEY) || '').trim();
+  const backendFixed = () => !!String(C.BACKEND_URL || '').trim();
+  const setBackend = (u) => localStorage.setItem(BKEY, String(u || '').trim());
+  const clearBackend = () => localStorage.removeItem(BKEY);
 
   function restore() {
     try {
-      const s = JSON.parse(sessionStorage.getItem(TOKEN_KEY) || 'null');
-      if (s && s.token && s.expiresAt > Date.now() + 60000) {
-        token = s.token; expiresAt = s.expiresAt; return true;
-      }
-    } catch (e) { /* sessão inválida */ }
+      const s = JSON.parse(sessionStorage.getItem(KEY) || 'null');
+      if (s && s.token && s.user) { sessao = s; return true; }
+    } catch (e) { /* ignora */ }
     return false;
   }
+  function save(s) { sessao = s; sessionStorage.setItem(KEY, JSON.stringify({ token: s.token, user: s.user, sessaoMinutos: s.sessaoMinutos })); }
+  function clear() { sessao = null; sessionStorage.removeItem(KEY); }
+  const token = () => (sessao ? sessao.token : '');
+  const user = () => (sessao ? sessao.user : null);
+  const sessaoMinutos = () => (sessao && sessao.sessaoMinutos) || 30;
+  function setUser(u) { if (sessao) { sessao.user = Object.assign({}, sessao.user, u); save(sessao); } }
 
-  function isValid() { return !!token && Date.now() < expiresAt - 60000; }
-
-  function loadGis() {
+  function waitGis() {
     return new Promise((resolve, reject) => {
-      const ready = () => window.google && google.accounts && google.accounts.oauth2;
-      if (ready()) return resolve();
-      let tries = 0;
-      const timer = setInterval(() => {
-        if (ready()) { clearInterval(timer); resolve(); }
-        else if (++tries > 100) { clearInterval(timer); reject(new Error('Não foi possível carregar o login do Google. Verifique a internet.')); }
+      const ok = () => window.google && google.accounts && google.accounts.id;
+      if (ok()) return resolve();
+      let n = 0;
+      const t = setInterval(() => {
+        if (ok()) { clearInterval(t); resolve(); }
+        else if (++n > 150) { clearInterval(t); reject(new Error('Não foi possível carregar o login do Google. Verifique a internet.')); }
       }, 100);
     });
   }
 
-  async function signIn(prompt = '') {
-    const clientId = getClientId();
-    if (!clientId) throw new Error('Informe o Google OAuth Client ID.');
-    await loadGis();
-    return new Promise((resolve, reject) => {
-      const client = google.accounts.oauth2.initTokenClient({
-        client_id: clientId,
-        scope: C.SCOPES.join(' '),
-        callback: (r) => {
-          if (r.error) return reject(new Error(r.error_description || r.error));
-          if (!google.accounts.oauth2.hasGrantedAllScopes(r, C.REQUIRED_SCOPE)) {
-            return reject(new Error('Marque a permissão de acesso ao Google Drive para o app funcionar.'));
-          }
-          token = r.access_token;
-          expiresAt = Date.now() + (Number(r.expires_in) || 3600) * 1000;
-          sessionStorage.setItem(TOKEN_KEY, JSON.stringify({ token, expiresAt }));
-          resolve(token);
-        },
-        error_callback: (e) => {
-          const t = e && e.type;
-          reject(new Error(t === 'popup_closed' ? 'Login cancelado.' :
-            t === 'popup_failed_to_open' ? 'O navegador bloqueou a janela de login. Libere pop-ups para este site.' :
-            'Falha no login Google: ' + ((e && (e.message || e.type)) || 'erro desconhecido')));
-        }
+  async function renderButton(el, onCredential) {
+    await waitGis();
+    google.accounts.id.initialize({
+      client_id: C.GOOGLE_CLIENT_ID,
+      callback: (r) => onCredential(r.credential),
+      auto_select: false,
+      cancel_on_tap_outside: true,
+      itp_support: true
+    });
+    el.innerHTML = '';
+    google.accounts.id.renderButton(el, { theme: 'outline', size: 'large', shape: 'pill', text: 'signin_with', logo_alignment: 'left', locale: 'pt-BR', width: Math.min(360, el.clientWidth || 320) });
+  }
+
+  function googleSignOut() { try { google.accounts.id.disableAutoSelect(); } catch (e) { /* ignora */ } }
+
+  return { backendUrl, backendFixed, setBackend, clearBackend, restore, save, clear, token, user, setUser, sessaoMinutos, renderButton, googleSignOut };
+})();
+
+/* ------------------------------ Store ------------------------------ */
+const Store = (() => {
+  const TABLES = ['Clientes', 'Produtos', 'Insumos', 'Fichas', 'Vendas', 'Itens', 'Pagamentos', 'Despesas', 'Usuarios'];
+  const data = {};
+  TABLES.forEach((t) => { data[t] = []; });
+  let config = {};
+  let info = {};
+  const listeners = new Set();
+
+  const keyOf = (t) => (t === 'Usuarios' ? 'email' : 'id');
+
+  function load(d) {
+    TABLES.forEach((t) => { data[t] = Array.isArray(d[t]) ? d[t] : []; });
+    config = d.config || {};
+    info = d.info || {};
+    emit();
+  }
+  function merge(patch) {
+    if (!patch) return;
+    Object.keys(patch).forEach((t) => {
+      if (!data[t] || !Array.isArray(patch[t])) return;
+      const k = keyOf(t);
+      patch[t].forEach((row) => {
+        const i = data[t].findIndex((r) => String(r[k]) === String(row[k]));
+        if (i >= 0) data[t][i] = Object.assign({}, data[t][i], row);
+        else data[t].push(row);
       });
-      client.requestAccessToken({ prompt });
     });
+    emit();
   }
-
-  function signOut() {
-    try { if (token && window.google && google.accounts) google.accounts.oauth2.revoke(token, () => {}); } catch (e) { /* ignora */ }
-    token = null; expiresAt = 0;
-    sessionStorage.removeItem(TOKEN_KEY);
+  function setFichas(produtoId, linhas) {
+    data.Fichas = data.Fichas.filter((f) => String(f.produtoId) !== String(produtoId)).concat(linhas || []);
+    emit();
   }
+  function setConfig(c) { if (c) { config = c; emit(); } }
+  function emit() { listeners.forEach((fn) => { try { fn(); } catch (e) { console.error(e); } }); }
+  function on(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 
-  /* O app define como reautenticar (precisa de clique do usuário p/ abrir pop-up). */
-  function onReauth(fn) { reauthHandler = fn; }
-
-  async function ensureToken() {
-    if (isValid()) return;
-    if (reauthHandler) { await reauthHandler(); }
-    else { await signIn(''); }
-    if (!isValid()) throw new Error('Sessão Google expirada. Entre novamente.');
-  }
-
-  async function request(url, opts = {}, retry = true) {
-    await ensureToken();
-    const headers = Object.assign({ Authorization: 'Bearer ' + token }, opts.headers || {});
-    let body = opts.body;
-    if (opts.json !== undefined) {
-      headers['Content-Type'] = 'application/json';
-      body = JSON.stringify(opts.json);
-    }
-    const res = await fetch(url, { method: opts.method || 'GET', headers, body });
-    if (res.status === 401 && retry) {
-      token = null; expiresAt = 0; sessionStorage.removeItem(TOKEN_KEY);
-      return request(url, opts, false);
-    }
-    if (!res.ok) {
-      let msg = '';
-      try { const j = await res.json(); msg = (j.error && (j.error.message || j.error.status)) || JSON.stringify(j); }
-      catch (e) { msg = res.statusText; }
-      throw new Error(`Google API (${res.status}): ${msg}`);
-    }
-    if (opts.raw) return res;
-    if (res.status === 204) return {};
-    const ct = res.headers.get('content-type') || '';
-    return ct.includes('json') ? res.json() : res.text();
-  }
-
-  async function userInfo() {
-    return request('https://openidconnect.googleapis.com/v1/userinfo');
-  }
-
-  async function driveFind(q, fields = 'files(id,name,webViewLink,mimeType)') {
-    const url = `${DRIVE}?q=${encodeURIComponent(q)}&fields=${encodeURIComponent(fields)}&spaces=drive&pageSize=10`;
-    const r = await request(url);
-    return r.files || [];
-  }
-
-  async function driveCreate(metadata) {
-    return request(`${DRIVE}?fields=id,name,webViewLink`, { method: 'POST', json: metadata });
-  }
-
-  async function uploadFile(file, name, folderId, kind = 'file') {
-    const meta = { name: name || file.name, mimeType: file.type || 'application/octet-stream', appProperties: { [C.APP_PROPERTY]: kind } };
-    if (folderId) meta.parents = [folderId];
-    const form = new FormData();
-    form.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
-    form.append('file', file);
-    return request(`${UPLOAD}?uploadType=multipart&fields=id,name,webViewLink`, { method: 'POST', body: form });
-  }
-
-  async function fileDataUrl(fileId) {
-    const res = await request(`${DRIVE}/${encodeURIComponent(fileId)}?alt=media`, { raw: true });
-    const blob = await res.blob();
-    return new Promise((resolve, reject) => {
-      const fr = new FileReader();
-      fr.onload = () => resolve(fr.result);
-      fr.onerror = () => reject(new Error('Falha ao ler arquivo do Drive.'));
-      fr.readAsDataURL(blob);
-    });
+  function formas() { try { return JSON.parse(config.formas || '[]'); } catch (e) { return []; } }
+  function formasAtivas() { return formas().filter((f) => f.ativo !== false); }
+  function forma(id) { return id === 'fiado' ? { id: 'fiado', nome: 'Fiado', tipo: 'fiado', taxa: 0 } : formas().find((f) => f.id === id) || { id, nome: id, tipo: 'outro', taxa: 0 }; }
+  function usuarioNome(email) {
+    const u = data.Usuarios.find((x) => String(x.email) === String(email));
+    return u && u.nome ? u.nome : String(email || '').split('@')[0];
   }
 
   return {
-    getClientId, setClientId, clearClientId, hasFixedClientId,
-    restore, isValid, signIn, signOut, onReauth, request, userInfo,
-    driveFind, driveCreate, uploadFile, fileDataUrl
+    data, TABLES, load, merge, setFichas, setConfig, on, formas, formasAtivas, forma, usuarioNome,
+    get config() { return config; },
+    get info() { return info; },
+    isAdmin: () => !!(Auth.user() && Auth.user().perfil === 'admin')
   };
 })();
 
-/* =========================================================================
- * Db — banco de dados em memória sincronizado com Google Sheets.
- * - Tabelas cadastrais (Produtos, Insumos, Fichas, Clientes, Empresa,
- *   Despesas) são regravadas inteiras (são pequenas).
- * - Tabelas de movimento (Vendas, Itens, Caderneta) são só "append".
- * - Gravações são serializadas numa fila para evitar corrida.
- * ========================================================================= */
-const Db = (() => {
-  const C = window.APP_CONFIG;
-  const T = C.TABLES;
-  const P = C.APP_PROPERTY;
-  const SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets';
-  const data = {};
-  const rowsOnSheet = {};
-  let spreadsheetId = null;
-  let folderId = null;
-  let spreadsheetUrl = '';
-  let folderUrl = '';
-  let queue = Promise.resolve();
-
-  Object.keys(T).forEach((t) => { data[t] = []; rowsOnSheet[t] = 0; });
-
-  function enqueue(fn) {
-    const p = queue.then(fn);
-    queue = p.catch(() => {});
-    return p;
+/* ------------------------------ Atividade / inatividade ------------------------------ */
+const Activity = (() => {
+  let last = Date.now();
+  let lastPing = Date.now();
+  let timer = null;
+  let onIdle = () => {};
+  function touch() { last = Date.now(); }
+  function start(cb) {
+    onIdle = cb;
+    stop();
+    ['click', 'keydown', 'touchstart', 'scroll'].forEach((ev) => window.addEventListener(ev, touch, { passive: true }));
+    timer = setInterval(async () => {
+      const idleMs = Date.now() - last;
+      if (idleMs > Auth.sessaoMinutos() * 60000) { stop(); onIdle(); return; }
+      if (Date.now() - lastPing > window.APP_CONFIG.KEEPALIVE_MS && idleMs < window.APP_CONFIG.KEEPALIVE_MS) {
+        lastPing = Date.now();
+        try { await Api.call('ping', {}, { silent: true, tries: 1 }); } catch (e) { /* tratado no Api */ }
+      }
+    }, 15000);
   }
+  function stop() { if (timer) clearInterval(timer); timer = null; }
+  function pinged() { lastPing = Date.now(); }
+  return { touch, start, stop, pinged };
+})();
 
-  function col(n) {
-    let s = '';
-    while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); }
-    return s;
-  }
+/* ------------------------------ API + fila offline ------------------------------ */
+const Api = (() => {
+  const OUTBOX = 'pdv_outbox_v2';
+  const QUEUEABLE = ['registrarVenda', 'registrarPagamento'];
+  const handlers = { sessionLost: () => {}, outbox: () => {}, net: () => {}, outboxDone: () => {} };
+  let online = navigator.onLine;
+  let flushing = false;
 
-  async function connect(onStep = () => {}) {
-    onStep('Localizando pasta no seu Drive...');
-    const folders = await GoogleApi.driveFind(
-      `appProperties has { key='${P}' and value='folder' } and mimeType='application/vnd.google-apps.folder' and trashed=false`);
-    if (folders[0]) { folderId = folders[0].id; folderUrl = folders[0].webViewLink || ''; }
-    else {
-      const f = await GoogleApi.driveCreate({ name: C.FOLDER_TITLE, mimeType: 'application/vnd.google-apps.folder', appProperties: { [P]: 'folder' } });
-      folderId = f.id; folderUrl = f.webViewLink || '';
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  function on(ev, fn) { handlers[ev] = fn; }
+  function setNet(v) { if (online !== v) { online = v; handlers.net(v); } }
+
+  async function post(body, timeoutMs = 45000) {
+    const url = Auth.backendUrl();
+    if (!url) throw new ApiError('Servidor não configurado.', 'CONFIG');
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const r = await fetch(url, {
+        method: 'POST', body: JSON.stringify(body), redirect: 'follow', signal: ctrl.signal,
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' }
+      });
+      if (!r.ok) throw new ApiError('Servidor indisponível (' + r.status + ').', 'REDE');
+      let j;
+      try { j = await r.json(); }
+      catch (e) { throw new ApiError('O servidor não respondeu corretamente. Confira a URL e se a implantação está com acesso "Qualquer pessoa".', 'CONFIG'); }
+      setNet(true);
+      return j;
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
+      setNet(false);
+      throw new ApiError(e.name === 'AbortError' ? 'A conexão demorou demais.' : 'Sem conexão com o servidor.', 'REDE');
+    } finally {
+      clearTimeout(t);
     }
+  }
 
-    onStep('Localizando banco de dados (Planilha)...');
-    const dbs = await GoogleApi.driveFind(
-      `appProperties has { key='${P}' and value='db' } and mimeType='application/vnd.google-apps.spreadsheet' and trashed=false`);
-    let fresh = false;
-    if (dbs[0]) { spreadsheetId = dbs[0].id; spreadsheetUrl = dbs[0].webViewLink || ''; }
-    else {
-      onStep('Criando planilha no seu Drive...');
-      const s = await GoogleApi.driveCreate({ name: C.DB_TITLE, mimeType: 'application/vnd.google-apps.spreadsheet', parents: [folderId], appProperties: { [P]: 'db' } });
-      spreadsheetId = s.id; spreadsheetUrl = s.webViewLink || `https://docs.google.com/spreadsheets/d/${s.id}/edit`;
-      fresh = true;
+  function apply(j) {
+    if (j.patch) Store.merge(j.patch);
+    if (j.config) Store.setConfig(j.config);
+    if (j.fichas) Store.setFichas(j.fichas.produtoId, j.fichas.linhas);
+    if (j.data) Store.load(j.data);
+  }
+
+  /** opts: { idem, tries, queue, descricao, silent } */
+  async function call(action, payload = {}, opts = {}) {
+    const idem = opts.idem || (QUEUEABLE.includes(action) ? U.uid('K') : '');
+    const tries = opts.tries || 3;
+    let last;
+    for (let i = 0; i < tries; i++) {
+      try {
+        const j = await post({ action, token: Auth.token(), idem, payload });
+        if (!j.ok) {
+          const err = new ApiError(j.erro || 'Erro no servidor.', j.codigo, j.extra);
+          if (err.codigo === 'SESSAO') handlers.sessionLost(err.message);
+          throw err;
+        }
+        apply(j);
+        Activity.touch(); Activity.pinged();
+        j.idem = idem;
+        return j;
+      } catch (e) {
+        last = e;
+        if (e.codigo !== 'REDE') throw e;
+        if (i < tries - 1) await sleep(900 * (i + 1));
+      }
     }
-
-    onStep('Verificando tabelas...');
-    await ensureSheets(fresh);
-    onStep('Carregando dados...');
-    await loadAll();
+    if (opts.queue && QUEUEABLE.includes(action)) {
+      enqueue({ action, payload, idem, criadoEm: Date.now(), descricao: opts.descricao || action, erro: '' });
+      last.queued = true;
+      last.idem = idem;
+    }
+    throw last;
   }
 
-  async function batchUpdate(requests) {
-    return GoogleApi.request(`${SHEETS}/${spreadsheetId}:batchUpdate`, { method: 'POST', json: { requests } });
+  async function login(idToken) {
+    const j = await post({ action: 'login', payload: { idToken } });
+    if (!j.ok) throw new ApiError(j.erro || 'Falha no login.', j.codigo, j.extra);
+    return j;
   }
 
-  async function ensureSheets(fresh) {
-    const meta = await GoogleApi.request(`${SHEETS}/${spreadsheetId}?fields=sheets.properties(sheetId,title)`);
-    const existing = (meta.sheets || []).map((s) => s.properties);
-    const names = existing.map((s) => s.title);
-    const reqs = Object.keys(T)
-      .filter((t) => !names.includes(t))
-      .map((t) => ({ addSheet: { properties: { title: t, gridProperties: { frozenRowCount: 1 } } } }));
-    if (fresh) existing.filter((s) => !T[s.title]).forEach((s) => reqs.push({ deleteSheet: { sheetId: s.sheetId } }));
-    if (reqs.length) await batchUpdate(reqs);
+  /* --- fila de pendências (mesma chave idem: o servidor nunca duplica) --- */
+  function outbox() { try { return JSON.parse(localStorage.getItem(OUTBOX) || '[]'); } catch (e) { return []; } }
+  function saveOutbox(list) { localStorage.setItem(OUTBOX, JSON.stringify(list)); handlers.outbox(list); }
+  function enqueue(op) { const l = outbox(); if (!l.find((x) => x.idem === op.idem)) l.push(op); saveOutbox(l); }
+  function discard(idem) { saveOutbox(outbox().filter((x) => x.idem !== idem)); }
+
+  async function flush() {
+    if (flushing || !Auth.token()) return;
+    const list = outbox();
+    if (!list.length) return;
+    flushing = true;
+    try {
+      for (const op of list) {
+        try {
+          const j = await call(op.action, op.payload, { idem: op.idem, tries: 1 });
+          discard(op.idem);
+          handlers.outboxDone(op, j, null);
+        } catch (e) {
+          if (e.codigo === 'REDE') break;
+          if (e.codigo === 'SESSAO') break;
+          const l = outbox();
+          const it = l.find((x) => x.idem === op.idem);
+          if (it) { it.erro = e.message; it.codigo = e.codigo; saveOutbox(l); }
+          handlers.outboxDone(op, null, e);
+        }
+      }
+    } finally { flushing = false; }
   }
 
-  async function loadAll() {
-    const names = Object.keys(T);
-    const qs = names.map((t) => 'ranges=' + encodeURIComponent(`${t}!A1:${col(T[t].length + 10)}`)).join('&');
-    const r = await GoogleApi.request(`${SHEETS}/${spreadsheetId}/values:batchGet?${qs}&valueRenderOption=UNFORMATTED_VALUE`);
-    const rewrite = [];
-    (r.valueRanges || []).forEach((vr, i) => {
-      const t = names[i];
-      const rows = vr.values || [];
-      const head = rows[0] && rows[0].length ? rows[0].map((h) => String(h).trim()) : null;
-      if (!head || head.join('|') !== T[t].join('|')) rewrite.push(t);
-      const h = head || T[t];
-      data[t] = rows.slice(1)
-        .filter((row) => row.some((c) => c !== '' && c !== null && c !== undefined))
-        .map((row) => {
-          const o = {};
-          T[t].forEach((k) => {
-            const idx = h.indexOf(k);
-            const v = idx >= 0 ? row[idx] : undefined;
-            o[k] = v === undefined || v === null ? '' : v;
-          });
-          return o;
-        });
-      rowsOnSheet[t] = Math.max(0, rows.length - 1);
-    });
-    if (rewrite.length) await save(...rewrite);
-  }
+  window.addEventListener('online', () => { setNet(true); flush(); });
+  window.addEventListener('offline', () => setNet(false));
+  setInterval(() => { if (outbox().some((o) => !o.erro)) flush(); }, window.APP_CONFIG.OUTBOX_RETRY_MS);
 
-  function toRow(t, o) {
-    return T[t].map((k) => (o[k] === undefined || o[k] === null ? '' : o[k]));
-  }
-
-  function save(...tables) {
-    return enqueue(async () => {
-      const body = {
-        valueInputOption: 'RAW',
-        data: tables.map((t) => {
-          const rows = data[t].map((o) => toRow(t, o));
-          const blanks = Math.max(0, (rowsOnSheet[t] || 0) - rows.length);
-          for (let i = 0; i < blanks; i++) rows.push(T[t].map(() => ''));
-          return { range: `${t}!A1`, values: [T[t], ...rows] };
-        })
-      };
-      await GoogleApi.request(`${SHEETS}/${spreadsheetId}/values:batchUpdate`, { method: 'POST', json: body });
-      tables.forEach((t) => { rowsOnSheet[t] = data[t].length; });
-    });
-  }
-
-  function append(t, objs) {
-    if (!objs || !objs.length) return Promise.resolve();
-    return enqueue(async () => {
-      const values = objs.map((o) => toRow(t, o));
-      const range = encodeURIComponent(`${t}!A1`);
-      await GoogleApi.request(`${SHEETS}/${spreadsheetId}/values/${range}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
-        { method: 'POST', json: { values } });
-      data[t].push(...objs);
-      rowsOnSheet[t] += objs.length;
-    });
-  }
-
-  async function reload() { await loadAll(); }
-
-  return {
-    data, connect, save, append, reload,
-    get spreadsheetId() { return spreadsheetId; },
-    get folderId() { return folderId; },
-    get spreadsheetUrl() { return spreadsheetUrl || (spreadsheetId ? `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit` : ''); },
-    get folderUrl() { return folderUrl || (folderId ? `https://drive.google.com/drive/folders/${folderId}` : ''); }
-  };
+  return { call, login, on, outbox, discard, flush, get online() { return online; } };
 })();

@@ -1,0 +1,86 @@
+process.env.TZ='America/Sao_Paulo';
+const fs=require('fs'), vm=require('vm'), crypto=require('crypto');
+const src=fs.readFileSync(require('path').join(__dirname,'..','apps-script','Code.gs'),'utf8');
+// ---------- mocks ----------
+function mkSheet(name){ const s={name,data:[],maxRows:1000,
+  getName(){return name}, getLastRow(){ let n=this.data.length; while(n>0 && this.data[n-1].every(c=>c===''||c==null)) n--; return n; },
+  getLastColumn(){ return this.data.reduce((m,r)=>Math.max(m, r.reduce((k,c,i)=> (c!==''&&c!=null)? i+1:k,0)),0); },
+  getMaxRows(){return this.maxRows}, insertRowsAfter(a,n){this.maxRows+=n},
+  getRange(r,c,nr=1,nc=1){ const sh=this; return { getValues(){ const out=[]; for(let i=0;i<nr;i++){ const row=[]; for(let j=0;j<nc;j++){ const v=(sh.data[r-1+i]||[])[c-1+j]; row.push(v===undefined?'':v);} out.push(row);} return out; },
+    setValues(v){ if(r-1+nr>sh.maxRows) throw new Error('out of bounds'); for(let i=0;i<v.length;i++){ sh.data[r-1+i]=sh.data[r-1+i]||[]; for(let j=0;j<v[i].length;j++){ let x=v[i][j]; if(typeof x==='string'&&x.startsWith("'")) x=x.slice(1); sh.data[r-1+i][c-1+j]=x; } } return this; },
+    setFontWeight(){return this}, setBackground(){return this}, setNumberFormat(){return this},
+    clearContent(){ for(let i=0;i<nr;i++) if(sh.data[r-1+i]) for(let j=0;j<nc;j++) sh.data[r-1+i][c-1+j]=''; return this; } }; },
+  getDataRange(){ return this.getRange(1,1,Math.max(1,this.getLastRow()),Math.max(1,this.getLastColumn())); },
+  setFrozenRows(){}, getProtections(){return []}, protect(){ return {setDescription(){return {setWarningOnly(){}}}}; } }; return s; }
+const ss={ sheets:[mkSheet('Página1')], getSheetByName(n){return this.sheets.find(s=>s.name===n)||null}, insertSheet(n){const s=mkSheet(n); this.sheets.push(s); return s;}, getSheets(){return this.sheets}, deleteSheet(s){this.sheets=this.sheets.filter(x=>x!==s)}, getId(){return 'SS1'}, getName(){return 'Vai um Café'} };
+const cache=new Map(); const props=new Map();
+const pad=n=>String(n).padStart(2,'0');
+const ctx={ console,
+  SpreadsheetApp:{ getActive:()=>ss, ProtectionType:{SHEET:'SHEET'}, openById:()=>ss },
+  Utilities:{ formatDate(d,tz,f){ const Y=d.getFullYear(),M=pad(d.getMonth()+1),D=pad(d.getDate()),h=pad(d.getHours()),m=pad(d.getMinutes()),s=pad(d.getSeconds()); return f.replace("yyyy",Y).replace("MM",M).replace("dd",D).replace("'T'","T").replace("HH",h).replace("mm",m).replace("ss",s); },
+    parseDate(str){ return new Date(str); }, getUuid:()=>crypto.randomUUID(),
+    computeDigest(a,s){ return [...crypto.createHash('sha256').update(s).digest()].map(b=>b>127?b-256:b); },
+    base64Decode:(b)=>[...Buffer.from(b,'base64')], newBlob:(b,m,n)=>({b,m,n}), DigestAlgorithm:{SHA_256:1}, Charset:{UTF_8:1} },
+  CacheService:{ getScriptCache:()=>({ get:k=>cache.has(k)?cache.get(k):null, put:(k,v)=>cache.set(k,v), remove:k=>cache.delete(k) }) },
+  LockService:{ getScriptLock:()=>({ tryLock:()=>true, releaseLock(){} }) },
+  PropertiesService:{ getScriptProperties:()=>({ getProperty:k=>props.get(k)||null, setProperty:(k,v)=>props.set(k,v) }) },
+  Session:{ getEffectiveUser:()=>({ getEmail:()=>'Dono@gmail.com' }) },
+  UrlFetchApp:{ fetch(url){ const t=decodeURIComponent(url.split('id_token=')[1]); const [k,email]=t.split(':'); const ok=k==='tok'; return { getResponseCode:()=>ok?200:400, getContentText:()=>JSON.stringify({aud:'292400696874-1skdmsr1a6cup6eabvt26ms0v72robi6.apps.googleusercontent.com', email, email_verified:'true', exp: String(Math.floor(Date.now()/1000)+3600), name: email.split('@')[0]}) }; } },
+  ContentService:{ createTextOutput:(s)=>({ s, setMimeType(){return this} }), MimeType:{JSON:'json'} },
+  ScriptApp:{ getProjectTriggers:()=>[], newTrigger:()=>{ const c={timeBased:()=>c,everyDays:()=>c,atHour:()=>c,inTimezone:()=>c,onWeekDay:()=>c,create:()=>c}; return c; }, WeekDay:{SUNDAY:0}, deleteTrigger(){} },
+  DriveApp:{ getFoldersByName:()=>({hasNext:()=>false}), createFolder:(n)=>({ createFile:(b)=>({getUrl:()=>'https://drive/'+b.n}), getFiles:()=>({hasNext:()=>false}) }) },
+  Logger:{ log(){} }
+};
+vm.createContext(ctx); vm.runInContext(src, ctx); const DBX=vm.runInContext("DB",ctx); Object.defineProperty(ctx,"DB",{get:()=>DBX});
+const call=(action,payload,token,idem)=>JSON.parse(ctx.doPost({postData:{contents:JSON.stringify({action,payload,token,idem})}}).s);
+let fails=0; const check=(name,cond,info)=>{ console.log((cond?'PASS':'FAIL')+' - '+name+(cond?'':' :: '+JSON.stringify(info))); if(!cond) fails++; };
+// ---------- cenário ----------
+ctx.instalar();
+check('instalação cria abas', ['Config','Usuarios','Clientes','Vendas','Pagamentos','Auditoria'].every(n=>ss.getSheetByName(n)) && !ss.getSheetByName('Página1'));
+let r=call('login',{idToken:'tok:dono@gmail.com'}); const adm=r.token; check('login dono = admin', r.ok && r.user.perfil==='admin', r);
+r=call('login',{idToken:'tok:ana@gmail.com'}); check('e-mail não cadastrado é recusado', !r.ok && r.codigo==='SESSAO', r);
+r=call('login',{idToken:'bad:x@gmail.com'}); check('token inválido recusado', !r.ok, r);
+r=call('salvarUsuario',{usuario:{email:'ana@gmail.com',nome:'Ana',perfil:'funcionario'}},adm); check('admin cadastra funcionária', r.ok, r);
+r=call('login',{idToken:'tok:ana@gmail.com'}); const fun=r.token; check('funcionária entra', r.ok && r.user.perfil==='funcionario', r);
+check('funcionária não recebe custos', r.data.Produtos.every(p=>p.custo===''));
+r=call('salvarProduto',{produto:{nome:'Café',preco:5,tipo:'revenda',custo:1.2,estoque:100}},fun); check('funcionária NÃO acessa função de admin (produto)', !r.ok && r.codigo==='PERMISSAO', r);
+r=call('salvarProduto',{produto:{nome:'Café expresso',preco:5,tipo:'revenda',custo:1.2,estoque:100,estoqueMin:5}},adm); const cafe=r.produto; check('admin cadastra produto', r.ok);
+r=call('salvarProduto',{produto:{nome:'Pão de queijo',preco:4,tipo:'revenda',custo:1,estoque:3}},adm); const pao=r.produto;
+r=call('salvarCliente',{cliente:{nome:'João da Silva',apelido:'Joãozinho',telefone:'(15) 99999-1111'}},fun); const joao=r.cliente; check('funcionária cadastra cliente', r.ok && joao.telefone==='15999991111', r);
+r=call('salvarCliente',{cliente:{nome:'joao da silva',telefone:''}},fun); check('alerta de cadastro duplicado', !r.ok && r.codigo==='CONFIRMAR' && r.extra.lista.length===1, r);
+r=call('salvarCliente',{cliente:{nome:'Maria',cpf:'123.456.789-00'}},fun); check('CPF inválido recusado', !r.ok, r);
+r=call('salvarCliente',{cliente:{id:joao.id,nome:'João da Silva',limite:50,prazoDias:30}},adm); check('admin define limite', r.ok && r.cliente.limite===50, r);
+r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:cafe.id,quantidade:2},{produtoId:pao.id,quantidade:3}]},fun,'K1'); const v1=r.venda;
+check('lança fiado com vários produtos', r.ok && v1.total===22 && v1.operador==='ana@gmail.com' && v1.vencimento, r);
+r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:cafe.id,quantidade:2},{produtoId:pao.id,quantidade:3}]},fun,'K1'); check('mesma chave não duplica (queda de internet)', r.ok && ss.getSheetByName('Vendas').getLastRow()===2, r);
+r=call('salvarProduto',{produto:{id:cafe.id,nome:'Café expresso',preco:6,tipo:'revenda',custo:1.2,estoqueMin:5}},adm); check('preço alterado', r.ok);
+ctx.DB._c={}; const its=ctx.DB.rows('Itens').filter(i=>i.vendaId===v1.id);
+check('venda antiga mantém preço original', its.find(i=>i.produtoId===cafe.id).preco===5, its);
+r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:cafe.id,quantidade:6}]},fun,'K2'); check('estouro de limite pede PIN do admin', !r.ok && r.codigo==='AUTORIZAR', r);
+r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:cafe.id,quantidade:6}]},adm,'K3'); check('admin precisa confirmar exceção', !r.ok && r.codigo==='CONFIRMAR', r);
+r=call('definirPin',{pin:'4821'},adm); check('admin define PIN', r.ok, r);
+r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:cafe.id,quantidade:6}],autorizacao:{pin:'1111'}},fun,'K2'); check('PIN errado recusado', !r.ok && r.codigo==='AUTORIZAR', r);
+r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:cafe.id,quantidade:6}],autorizacao:{pin:'4821'}},fun,'K2'); const v2=r.venda; check('PIN correto autoriza e registra quem autorizou', r.ok && v2.autorizadoPor==='dono@gmail.com', r);
+r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:pao.id,quantidade:5}]},adm,'K4'); check('estoque insuficiente pede confirmação', !r.ok && r.codigo==='CONFIRMAR' && r.extra.tipo==='estoque', r);
+r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{avulso:true,descricao:'Bolo',preco:7,quantidade:1}]},fun,'K5'); check('avulso exige justificativa', !r.ok, r);
+r=call('registrarPagamento',{clienteId:joao.id,valor:20,forma:'pix'},fun,'P1'); check('pagamento parcial', r.ok && r.saldo===38 && r.pagamento.operador==='ana@gmail.com', r);
+r=call('registrarPagamento',{clienteId:joao.id,valor:20,forma:'pix'},fun,'P2'); check('pagamento igual em seguida pede confirmação', !r.ok && r.codigo==='CONFIRMAR' && r.extra.tipo==='duplicado', r);
+r=call('registrarPagamento',{clienteId:joao.id,valor:20,forma:'pix'},fun,'P1'); check('reenvio da mesma operação não duplica', r.ok && ctx.DB.rows('Pagamentos').length===1, r);
+r=call('registrarPagamento',{clienteId:joao.id,valor:100,forma:'dinheiro'},fun,'P3'); check('não aceita valor maior que o saldo', !r.ok, r);
+r=call('registrarPagamento',{clienteId:joao.id,valor:38,forma:'dinheiro'},fun,'P4'); check('quita o saldo restante', r.ok && r.saldo===0, r);
+r=call('cancelarVenda',{id:v1.id,motivo:'lançado errado'},fun); check('funcionária precisa de PIN para cancelar', !r.ok && r.codigo==='AUTORIZAR', r);
+r=call('cancelarVenda',{id:v1.id,motivo:'lançado errado',autorizacao:{pin:'4821'}},fun); ctx.DB._c={}; const vv=ctx.DB.find('Vendas','id',v1.id);
+check('cancelamento mantém registro original no histórico', r.ok && vv && vv.status==='CANCELADA' && vv.total===22 && vv.motivoCancelamento==='lançado errado', vv);
+ctx.DB._c={}; check('estoque devolvido no cancelamento', ctx.DB.find('Produtos','id',pao.id).estoque===3, ctx.DB.find('Produtos','id',pao.id));
+r=call('cancelarVenda',{id:v1.id,motivo:'de novo'},adm); check('não cancela duas vezes', !r.ok, r);
+r=call('estornarPagamento',{id:ctx.DB.rows('Pagamentos')[0].id,motivo:'pix não caiu'},adm); check('estorno de pagamento (admin)', r.ok && r.patch.Pagamentos[0].status==='ESTORNADO', r);
+r=call('bloquearCliente',{id:joao.id,bloqueado:true,motivo:'atrasos frequentes'},adm); check('bloqueio de cliente', r.ok);
+r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:cafe.id,quantidade:1}]},fun,'K9'); check('cliente bloqueado exige autorização', !r.ok && r.codigo==='AUTORIZAR', r);
+r=call('registrarVenda',{forma:'dinheiro',itens:[{produtoId:cafe.id,quantidade:1}],pagamento:{recebido:10}},fun,'K10'); check('venda à vista com troco', r.ok && r.venda.troco===4 && r.venda.total===6, r);
+r=call('auditoria',{},fun); check('funcionária não vê auditoria', !r.ok && r.codigo==='PERMISSAO', r);
+r=call('auditoria',{},adm); const acoes=r.rows.map(x=>x.acao); check('auditoria registra operações', ['LOGIN','FIADO_LANCADO','PRECO_ALTERADO','VENDA_CANCELADA','PAGAMENTO_ESTORNADO','AUTORIZACAO_NEGADA','LOGIN_NEGADO','CLIENTE_BLOQUEADO'].every(a=>acoes.includes(a)), acoes);
+r=call('bootstrap',{}, 'token-falso'); check('sessão inválida bloqueada', !r.ok && r.codigo==='SESSAO', r);
+r=call('salvarUsuario',{usuario:{email:'dono@gmail.com',perfil:'funcionario'}},adm); check('dono não pode ser rebaixado', !r.ok, r);
+r=call('salvarConfig',{valores:{formas:JSON.stringify([{id:'dinheiro',nome:'Dinheiro',tipo:'dinheiro',taxa:0},{id:'vr',nome:'Vale-refeição',tipo:'outro',taxa:3.5}])}},adm); check('formas de pagamento configuráveis', r.ok && JSON.parse(r.config.formas)[1].nome==='Vale-refeição', r);
+r=call('salvarCliente',{cliente:{nome:'=HYPERLINK("x")'}},adm); ctx.DB._c={}; const raw=ss.getSheetByName('Clientes').data.find(x=>String(x[1]).includes('HYPERLINK')); check('fórmula maliciosa gravada como texto', r.ok && raw && raw[1]==='=HYPERLINK("x")' , raw);
+console.log(fails? `\n${fails} FALHA(S)` : '\nTODOS OS TESTES PASSARAM');

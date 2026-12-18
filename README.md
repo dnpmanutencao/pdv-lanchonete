@@ -1,129 +1,163 @@
-# 🍦🍔 PDV Lanchonete & Sorveteria — ERP estático, custo zero
+# ☕ PDV + Fiados — v2
 
-ERP/PDV 100% estático (HTML + CSS + JS puro) hospedado no **GitHub Pages**.
-Cada cliente entra com a **própria conta Google**: o banco de dados é uma
-**Planilha Google** e os arquivos (logo, comprovantes) ficam numa **pasta no
-Drive dele**. Sem servidor, sem mensalidade, sem dados de terceiros no seu repositório.
+Sistema de **vendas e controle de fiados** para cafeteria, lanchonete e sorveteria.
+Custo zero: front-end no **GitHub Pages** e servidor + banco no **Google Apps Script + Google Planilhas** da conta do dono.
 
-## Módulos
+- **App:** https://dnpmanutencao.github.io/pdv-lanchonete/
+- **Servidor:** `apps-script/Code.gs`, instalado uma vez na conta Google do estabelecimento.
 
-| Módulo | O que faz |
-|---|---|
-| **Empresa** | Login OAuth Google, dados cadastrais, chave PIX, logo no Drive, taxas de débito/crédito/PIX, bobina 58/80 mm |
-| **Estoque** | Produtos de **revenda** (custo, preço, estoque, mínimo, entrada com custo médio) e **fabricados** com **ficha técnica** de insumos (kg/g/L/ml/un). A venda baixa os insumos e calcula o **CMV** |
-| **PDV** | Dinheiro com troco, **PIX com QR Code** (BR Code + CRC16), débito/crédito com taxa, **caderneta**. Venda por unidade ou por quilo (balança) |
-| **Caderneta** | Cliente com **limite** e **prazo**; a venda valida o limite e débitos vencidos, calcula o vencimento, imprime **cupom térmico** com assinatura e QR PIX, abre **WhatsApp** (`wa.me`); baixa parcial ou **quitação** com **comprovante** salvo no Drive e recibo |
-| **Relatórios** | Caixa por forma de pagamento, estoque baixo, **curva ABC**, despesas e **DRE** com exportação CSV |
-
-**DRE:** Receita Bruta − Taxas = Receita Líquida − CMV = Lucro Bruto − Despesas = **Resultado Líquido**
-
-## Estrutura
+## Arquitetura
 
 ```
-index.html          # casca da aplicação
-styles.css          # layout + impressão térmica (@media print 58/80 mm)
-deploy.sh           # cria repo, commita, faz push e ativa o GitHub Pages
-js/config.js        # constantes: tabelas, unidades, formas de pagamento, padrões
-js/googleApi.js     # OAuth (Google Identity Services), Drive, Sheets e camada Db
-js/paymentService.js# camada ISOLADA de pagamentos (PIX, dinheiro, cartão/terminal, caderneta)
-js/caderneta.js     # vendas a prazo, cobrança, baixa/quitação
-js/pdv.js           # frente de caixa, cupom, WhatsApp
-js/relatorios.js    # caixa, ABC, estoque baixo, despesas, DRE
-js/app.js           # utilitários, UI, impressão, Empresa, Estoque, roteador
+Celular / tablet / PC (navegador)
+   │  Login Google individual (ID token)
+   ▼
+GitHub Pages ── HTTPS ──► Apps Script (executa como o DONO)
+                               │  confere sessão, perfil, regras,
+                               │  chave anti-duplicidade e grava auditoria
+                               ▼
+                         Planilha do dono (banco)  +  Drive (comprovantes, backups)
 ```
 
-## 1) Google Cloud — Client ID (≈5 min, grátis)
+- Funcionários **não têm acesso à planilha**. Tudo passa pelo servidor, que aplica as permissões.
+- Movimentações financeiras **nunca são apagadas nem editadas**. A correção é feita por cancelamento ou estorno, com motivo, responsável, data e hora.
+- O servidor só aceita login com o Client ID deste app, e só de e-mails cadastrados em **Configurações › Usuários**.
 
-1. Acesse <https://console.cloud.google.com/> e crie um projeto (ex.: `pdv-lanchonete`).
-2. **APIs e serviços › Biblioteca**: ative **Google Sheets API** e **Google Drive API**.
-3. **APIs e serviços › Tela de consentimento OAuth** (Google Auth Platform):
-   tipo **Externo**; preencha nome do app e e-mail; em **Público-alvo** adicione
-   os e-mails dos donos como **usuários de teste** (ou publique o app).
-   Escopos usados: `drive.file`, `openid`, `email`, `profile` — nenhum é sensível,
-   então não exige verificação do Google.
-4. **Credenciais › Criar credenciais › ID do cliente OAuth › Aplicativo da Web**.
-   Em **Origens JavaScript autorizadas** adicione `https://SEU-USUARIO.github.io`
-   (e `http://localhost:8080` para testes locais). Não precisa de URI de redirecionamento.
-5. Copie o **Client ID** (`....apps.googleusercontent.com`) e:
-   - cole em `GOOGLE_CLIENT_ID` em `js/config.js` (vale para todos os aparelhos), **ou**
-   - deixe vazio e cole na tela de login (fica salvo no navegador).
+## Instalação do servidor (uma vez, ~10 min)
 
-> Um único Client ID serve para vários clientes: cada dono entra com a própria
-> conta Google e o app cria a planilha e a pasta **no Drive dele**.
-> Com o app em modo "Teste", só os usuários de teste conseguem entrar (até 100).
+1. Com a conta Google **do dono**, crie uma planilha nova em sheets.new, por exemplo com o nome *Vai um Café - Sistema*.
+2. Abra **Extensões › Apps Script**, apague o código de exemplo e cole todo o conteúdo de `apps-script/Code.gs`. Salve.
+3. No topo, escolha a função **`instalar`** e clique em **Executar**. Autorize com a conta do dono (avançado › acessar projeto).
+   Isso cria as abas, cadastra o dono como administrador e agenda o **backup diário (3h)** e o **teste semanal de restauração**.
+4. Clique em **Implantar › Nova implantação › ⚙ › App da Web**:
+   - *Executar como:* **Eu**
+   - *Quem pode acessar:* **Qualquer pessoa**
 
-## 2) GitHub Pages — publicar
+   Mesmo com "Qualquer pessoa", só entra quem tiver login Google válido e estiver cadastrado. Essa opção apenas permite que o navegador alcance o servidor.
+5. Copie a **URL do app da Web** (termina em `/exec`). Ela é colada na tela de login do app, uma vez por aparelho, ou fica fixa em `js/config.js › BACKEND_URL`.
+6. Entre no app com a conta do dono e vá em **Configurações**:
+   - **Empresa:** dados, PIX, logotipo e cor.
+   - **Pagamentos:** formas e taxas.
+   - **Regras do fiado:** prazo, limite, alertas e tempo de sessão.
+   - **Usuários:** cadastre cada funcionário pelo e-mail Google.
+   - **Meu PIN:** o PIN de autorização do administrador.
+7. No Google Cloud › Google Auth Platform › **Público-alvo › Usuários de teste**, adicione os e-mails dos funcionários (necessário enquanto o app estiver "em teste").
 
-Pré-requisitos: [git](https://git-scm.com) e [GitHub CLI](https://cli.github.com).
+> **Atualizar o servidor:** cole o novo `Code.gs` e use **Implantar › Gerenciar implantações › Editar › Nova versão**. Assim a URL não muda. As atualizações só **acrescentam** colunas e nunca apagam histórico.
 
-```bash
-cd pdv-lanchonete
-chmod +x deploy.sh
-./deploy.sh pdv-lanchonete          # público (Pages grátis)
-# ./deploy.sh pdv-lanchonete private  # Pages em privado exige plano pago
+## Perfis
+
+| Ação | Funcionário | Administrador |
+|---|---|---|
+| Vender, lançar fiado, registrar pagamento | ✅ | ✅ |
+| Cadastrar e editar cliente (nome, apelido, telefone, CPF, obs.) | ✅ | ✅ |
+| Limite, prazo, ativar/inativar, bloquear, anonimizar cliente | — | ✅ |
+| Exceções (limite estourado, cliente bloqueado, conta vencida) | com **PIN do admin** | confirma |
+| Cancelar lançamento / estornar pagamento | com **PIN do admin** | ✅ (com motivo) |
+| Produtos, preços, estoque, fichas técnicas | — | ✅ |
+| Relatórios, DRE, exportação, despesas | — | ✅ |
+| Usuários, configurações, backup/restauração, auditoria | — | ✅ |
+
+## Atendimento à especificação "Controle de contas fiadas — Vai um Café"
+
+| # | Item | Situação |
+|---|---|---|
+| 1 | Cadastro com nome, apelido, telefone/WhatsApp, observações, data de criação, CPF opcional (validado) | ✅ |
+| 1 | Busca por nome, apelido ou telefone; alerta de possível duplicado; CPF repetido bloqueado | ✅ |
+| 1 | Editar, ativar/inativar, histórico completo; limite individual; bloquear/desbloquear sem apagar histórico | ✅ |
+| 2 | Lançamento rápido: cliente → produtos → quantidades → total → confirmar | ✅ |
+| 2 | Cadastro e alteração de produtos e preços; vários produtos por compra; observação; item avulso com justificativa obrigatória | ✅ |
+| 2 | Data, hora e funcionário registrados automaticamente pelo servidor | ✅ |
+| 2 | **Preço congelado:** cada item guarda o preço do momento da venda | ✅ (testado) |
+| 3 | Extrato com produtos, quantidades, preço unitário, totais, data/hora e responsável; pagamentos com forma e quem recebeu | ✅ |
+| 3 | Total consumido, total pago, saldo; filtro por período; extrato em cupom, A4/PDF e WhatsApp | ✅ |
+| 3 | **Sem exclusão:** cancelamento/estorno mantém o original, o responsável, a data e o motivo | ✅ (testado) |
+| 4 | Pagamento integral ou parcial; formas configuráveis (dinheiro, PIX, débito, crédito, outras) | ✅ |
+| 4 | Valor, data/hora, forma, responsável e observação; saldo atualizado na hora | ✅ |
+| 4 | Anti-duplicidade: chave única por operação, trava no servidor, alerta de pagamento igual em X minutos e confirmação antes de gravar | ✅ (testado) |
+| 4 | Aviso "registre só após confirmar o recebimento" | ✅ |
+| 5 | Comprovante de compra, recibo de pagamento e extrato (cupom 58/80 mm, A4/PDF, WhatsApp) com nome da empresa, cliente, período, movimentos, saldo e data/hora de geração | ✅ |
+| 6 | Painel: total a receber, clientes com dívida, fiados do dia, recebido do dia, vencidas e próximas do vencimento | ✅ |
+| 6 | Lista com nome, telefone, saldo, última compra, último pagamento e situação; ordenação por maior dívida, tempo sem pagar e nome | ✅ |
+| 7 | Limite por cliente ou sem limite; alerta de proximidade (%) e de ultrapassagem; vencimento configurável; dias em aberto; filtro de contas antigas | ✅ |
+| 7 | Exceções só com autorização administrativa (PIN), registrada | ✅ (testado) |
+| 8 | Login individual (Google); perfis funcionário/administrador; operações sensíveis restritas no servidor | ✅ (testado) |
+| 8 | Auditoria: quem, quando, o quê, valor anterior/novo (antes/depois) e motivo | ✅ |
+| 9 | Relatórios por dia, semana, mês e período: pendentes, fiados, pagamentos, maiores saldos, vencidas, sem movimentação | ✅ |
+| 9 | Filtro por cliente e funcionário; relatório por responsável | ✅ |
+| 9 | Exportação em PDF e Excel; exportação completa dos dados | ✅ |
+| 10 | Login Google, sem senhas guardadas no sistema; PIN guardado com hash e salt; HTTPS; sessão expira por inatividade | ✅ |
+| 10 | Registro de acessos (inclusive negados) e operações | ✅ |
+| 10 | Backup automático diário em pasta separada (30 cópias), teste semanal automático de restauração, restauração pelo app com backup de segurança antes | ✅ |
+| 10 | LGPD: CPF opcional, acesso restrito, anonimização de cliente sem saldo (mantém o financeiro) | ✅ |
+| 11 | Interface com botões grandes, touchscreen, computador, tablet e celular | ✅ |
+| 11 | **Internet:** veja "Funcionamento sem internet" abaixo | ✅ |
+| 12 | Critérios de aceite | ver "Testes" |
+
+**Futuras melhorias** (não incluídas nesta versão): lembretes e extratos enviados automaticamente, portal de consulta do cliente. O envio pelo WhatsApp hoje é manual, por um botão, sem custo.
+
+### Funcionamento sem internet
+
+O sistema **precisa de internet para gravar**. Se a conexão cair durante um lançamento ou pagamento:
+
+1. O app tenta de novo algumas vezes com a **mesma chave única** da operação.
+2. Se continuar sem conexão, a operação fica guardada no aparelho ("1 pendente" no topo) e é reenviada sozinha quando a internet voltar.
+3. O servidor reconhece a chave e **nunca grava a mesma operação duas vezes**. Nada se perde e nada se duplica.
+
+Consultas mostram os dados carregados na última conexão.
+
+### Respostas da seção 13
+
+- **Exclusividade e titularidade:** a instalação é exclusiva do estabelecimento. A planilha, os backups e os comprovantes ficam **no Google Drive do dono**, que é o titular dos dados.
+- **Armazenamento e segurança:** infraestrutura Google (Planilhas/Drive/Apps Script), HTTPS, login Google, permissões aplicadas no servidor, auditoria, sessão com expiração.
+- **Custos:** sem mensalidade de hospedagem ou licença. Usa as cotas gratuitas do Google, suficientes para um estabelecimento. Suporte e manutenção, se houver, são combinados à parte.
+- **Backups:** automáticos e diários (feitos pelo próprio Google Apps Script), com teste semanal. A recuperação pelo app leva minutos.
+- **Fim do contrato:** os dados já estão com o estabelecimento (planilha própria). Também há exportação completa em Excel a qualquer momento.
+
+## Testes
+
+`tests/` (fora do site) contém a bateria automática usada antes da entrega, com 44 verificações, incluindo:
+
+- Cliente com várias compras de produtos e quantidades diferentes.
+- Alteração de preço sem afetar vendas antigas.
+- Pagamento parcial seguido de quitação.
+- Cancelamento que mantém o registro original.
+- Funcionário bloqueado em função administrativa.
+- Pagamento duplicado barrado.
+- Reenvio após queda de internet sem duplicar.
+- Exceção com PIN.
+- Auditoria completa.
+- Proteção contra fórmula maliciosa na planilha.
+
+Para validar na instalação real, siga o roteiro da seção 12 da especificação. Backup e restauração são testados em **Configurações › Backup e dados**.
+
+## Arquivos
+
+```
+index.html, styles.css          interface (design responsivo, impressão térmica e A4)
+js/config.js                    Client ID, URL do servidor, unidades
+js/googleApi.js                 login Google, cliente do servidor, fila offline, Store
+js/paymentService.js            camada isolada de cobrança (dinheiro, PIX/QR, cartão, outras)
+js/caderneta.js                 fiados: clientes, situação, extrato, recebimentos, comprovantes
+js/pdv.js                       vender / lançar fiado
+js/relatorios.js                relatórios, DRE, ABC, exportação Excel/PDF
+js/app.js                       núcleo de UI, painel, estoque, configurações, inicialização
+apps-script/Code.gs             servidor (regras, permissões, auditoria, backup)
+deploy.sh                       publicação no GitHub Pages
 ```
 
-O script faz login no `gh` se necessário, cria o repositório, commita, faz push,
-ativa o Pages (branch `main`, pasta raiz) e mostra a URL
-`https://SEU-USUARIO.github.io/pdv-lanchonete/`. Para atualizar depois, rode o mesmo comando.
+## Integração com maquininha
 
-Teste local: `python3 -m http.server 8080` e abra `http://localhost:8080`.
-
-## 3) Primeiro uso
-
-1. **Entrar com Google** → o app cria no seu Drive a pasta *PDV Lanchonete - Arquivos*
-   e a planilha *PDV Lanchonete - Banco de Dados* (abas Empresa, Produtos, Insumos,
-   Fichas, Clientes, Vendas, Itens, Caderneta, Despesas).
-2. **Empresa**: dados, chave PIX, taxas, logo, largura da bobina → *Testar impressão*.
-3. **Estoque**: cadastre insumos (ex.: *Leite* em L, *Açaí* em kg, *Casquinha* em un),
-   produtos de revenda e fabricados (monte a ficha técnica por 1 un ou 1 kg).
-4. **Caderneta**: cadastre clientes com limite e prazo.
-5. **PDV**: venda!
-
-### Impressora térmica
-Use o driver da impressora (Bematech, Elgin, Epson, POS-58/80 genérica) e,
-na janela de impressão do navegador: tamanho de papel da bobina, **margens: nenhuma**,
-**desmarque "cabeçalhos e rodapés"**. No Chrome dá para pular a janela com o atalho
-`--kiosk-printing`.
-
-## Integração com maquininhas (camada isolada)
-
-O PDV só chama `PaymentService.charge(method, ctx)`. Para trocar a confirmação manual
-por uma integração (TEF, API da adquirente, app de pagamento por deep link), crie um
-arquivo carregado depois de `paymentService.js` e registre um adapter:
+A cobrança está isolada em `PaymentService`. Para usar TEF ou maquininha integrada, registre um adaptador:
 
 ```js
 PaymentService.setTerminal({
-  id: 'minha-adquirente',
-  nome: 'Point / TEF da adquirente',
-  async charge({ amount, type, installments, saleId }) {
-    // chame a API/SDK/backend da adquirente aqui
-    const r = await fetch('https://seu-backend/cobrar', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ amount, type, installments, ref: saleId })
-    }).then((x) => x.json());
-    return { approved: r.status === 'approved', transacao: r.nsu, parcelas: installments, message: r.message };
-  },
-  async cancel(transacao) { return { ok: true }; }
+  id: 'minha-adquirente', nome: 'TEF',
+  async charge({ amount, forma, installments, saleId }) {
+    // chamar SDK/backend da adquirente
+    return { approved: true, transacao: 'NSU123', parcelas: 1 };
+  }
 });
 ```
 
-Também dá para substituir qualquer forma de pagamento com
-`PaymentService.registerProvider('pix', { charge: async (ctx) => ({ transacao: '...' }) })`
-(ex.: PIX dinâmico com confirmação automática via backend do PSP).
-Chaves secretas de API **nunca** devem ir para o front-end estático: use um backend/serverless.
-
-## Regras de negócio
-
-- **CMV**: revenda = custo médio × qtd; fabricado = Σ(custo do insumo × qtd convertida da ficha) × qtd vendida. Fica gravado em cada item (histórico não muda se o custo mudar depois).
-- **Taxas**: aplicadas pelo percentual cadastrado em Empresa para débito, crédito e PIX; recebimentos da caderneta por cartão/PIX também geram taxa.
-- **Caderneta**: saldo = compras − pagamentos; pagamentos abatem as compras mais antigas (FIFO) para calcular vencidos. Venda bloqueada se ultrapassar o limite; com débito vencido exige autorização.
-- **Receita**: venda na caderneta entra na DRE na data da venda (regime de competência); no Caixa só entra quando recebida.
-- Vendas, itens e lançamentos da caderneta são somente *append* na planilha (histórico imutável).
-
-## Limitações
-
-- Emite **cupom não fiscal** (sem NFC-e/SAT).
-- O acesso Google expira a cada 1 hora; o app pede para reconectar com um clique.
-- Pensado para um caixa por vez. Com dois caixas simultâneos, use ⟳ (recarregar) antes de editar cadastros.
-- Não renomeie abas/cabeçalhos da planilha. Backup: *Arquivo › Fazer download* na planilha.
+Chaves secretas de adquirentes nunca devem ficar no front-end. Use o Apps Script ou outro backend.

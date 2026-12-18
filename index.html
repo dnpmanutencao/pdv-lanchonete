@@ -2,55 +2,85 @@
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#9a3412">
-  <meta name="description" content="ERP/PDV gratuito para lanchonete e sorveteria com dados no Google Planilhas e Drive do dono.">
-  <title>PDV Lanchonete &amp; Sorveteria</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🍦</text></svg>">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1c1714">
+  <meta name="description" content="PDV e controle de fiados com histórico protegido, login individual e backup diário.">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>PDV + Fiados</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%236b3f26'/><text x='50' y='68' font-size='56' text-anchor='middle'>☕</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body class="paper-80">
 
+  <!-- ============================ Login ============================ -->
   <section id="login" class="login" hidden>
-    <div class="login-card">
-      <div class="login-logo">🍦🍔</div>
-      <h1>PDV Lanchonete &amp; Sorveteria</h1>
-      <p class="muted">ERP gratuito. Seus dados ficam no <b>seu</b> Google Drive (Planilhas + arquivos).</p>
-      <label class="field" id="clientid-box" hidden>
-        <span>Google OAuth Client ID</span>
-        <input id="clientid" autocomplete="off" spellcheck="false" placeholder="Cole aqui o ID que termina em .apps.googleusercontent.com">
-      </label>
-      <button id="btn-login" class="btn primary big full">Entrar com Google</button>
-      <p id="login-error" class="error-text" hidden></p>
-      <button id="btn-change-client" class="link" hidden>Trocar Client ID</button>
-      <p class="small muted">Permissão usada: somente arquivos criados por este app no seu Drive (escopo <code>drive.file</code>).</p>
+    <div class="login-hero">
+      <div class="login-brand"><span id="login-logo"></span><span id="login-name">PDV + Fiados</span></div>
+      <div>
+        <h1>Vendas e fiados sob controle.</h1>
+        <ul>
+          <li><span data-ico="lock"></span> Login individual e permissões por perfil</li>
+          <li><span data-ico="history"></span> Histórico protegido: nada some ou muda em silêncio</li>
+          <li><span data-ico="wallet"></span> Saldo, limite e vencimentos de cada cliente</li>
+          <li><span data-ico="database"></span> Backup automático todos os dias</li>
+        </ul>
+      </div>
+      <small style="opacity:.7;z-index:1">Seus dados ficam na conta Google do estabelecimento.</small>
+    </div>
+    <div class="login-form">
+      <div class="login-card">
+        <h2 id="login-title">Entrar</h2>
+        <p class="muted" id="login-sub">Use a sua conta Google pessoal. Cada funcionário tem o próprio acesso.</p>
+        <div id="login-error" class="alert alert-danger" hidden></div>
+        <div id="backend-box" hidden>
+          <label class="field"><span>URL do servidor (Apps Script)</span>
+            <input id="backend-url" autocomplete="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec">
+            <span class="hint">Endereço gerado em Implantar › App da Web. Fica salvo neste aparelho.</span>
+          </label>
+          <button id="backend-save" class="btn btn-primary btn-block">Salvar servidor</button>
+        </div>
+        <div id="gbtn" class="gbtn"></div>
+        <div class="login-note"><span data-ico="shield"></span><span>Acesso somente para e-mails cadastrados pelo administrador. A sessão é encerrada após um período sem uso.</span></div>
+        <p class="xs muted mt"><a href="#" id="backend-change">Alterar servidor</a> · <span id="app-version"></span></p>
+      </div>
     </div>
   </section>
 
-  <div id="app" hidden>
-    <header class="topbar">
-      <div class="brand"><img id="brand-logo" alt="" hidden><span id="brand-name">PDV</span></div>
-      <nav id="nav" aria-label="Módulos">
-        <a href="#/pdv" data-route="pdv">🛒 <span>PDV</span></a>
-        <a href="#/estoque" data-route="estoque">📦 <span>Estoque</span></a>
-        <a href="#/caderneta" data-route="caderneta">📒 <span>Caderneta</span></a>
-        <a href="#/relatorios" data-route="relatorios">📊 <span>Relatórios</span></a>
-        <a href="#/empresa" data-route="empresa">🏪 <span>Empresa</span></a>
-      </nav>
-      <div class="user">
-        <span id="user-email" class="small"></span>
-        <button id="btn-sync" class="icon-btn" title="Recarregar dados da planilha" aria-label="Recarregar dados">⟳</button>
-        <button id="btn-logout" class="btn ghost small">Sair</button>
+  <!-- ============================ App ============================ -->
+  <div id="app" class="shell" hidden>
+    <aside class="sidebar" id="sidebar">
+      <div class="sb-brand"><div class="logo" id="sb-logo"></div><div><b id="sb-name">PDV</b><small id="sb-sub">Gestão e fiados</small></div></div>
+      <nav id="nav"></nav>
+      <div class="sb-foot">
+        <div class="avatar" id="sb-avatar"></div>
+        <div class="who"><b id="sb-user"></b><small id="sb-role"></small></div>
+        <button class="btn btn-ghost btn-icon btn-sm" id="btn-logout" title="Sair" aria-label="Sair"><span data-ico="logout"></span></button>
       </div>
-    </header>
-    <main id="view"></main>
+    </aside>
+    <div id="sb-overlay" class="sb-overlay" hidden></div>
+    <div class="main">
+      <header class="topbar">
+        <button class="btn btn-ghost btn-icon menu-btn" id="btn-menu" aria-label="Menu"><span data-ico="menu"></span></button>
+        <div class="title"><h1 id="page-title">Painel</h1><small id="page-sub"></small></div>
+        <div class="spacer"></div>
+        <div id="page-actions" class="row"></div>
+        <button class="status-pill" id="status-pill" title="Situação da conexão"><span class="dot"></span><span id="status-text">Online</span></button>
+        <button class="btn btn-ghost btn-icon" id="btn-sync" title="Atualizar dados" aria-label="Atualizar dados"><span data-ico="refresh"></span></button>
+      </header>
+      <main id="view"></main>
+    </div>
+    <nav class="bottombar" id="bottombar"></nav>
   </div>
 
   <div id="modal-root"></div>
   <div id="toast" aria-live="polite"></div>
-  <div id="loading" class="loading" hidden><div class="spinner"></div><span>Carregando...</span></div>
+  <div id="loading" class="loading" hidden><div class="spinner"></div><span>Carregando…</span></div>
   <div id="print-area"></div>
 
   <script src="js/config.js"></script>
