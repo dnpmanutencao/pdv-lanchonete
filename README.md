@@ -1,7 +1,7 @@
 # ☕ PDV + Fiados — v2
 
 Sistema de **vendas e controle de fiados** para cafeteria, lanchonete e sorveteria.
-Custo zero: front-end no **GitHub Pages** e servidor + banco no **Google Apps Script + Google Planilhas** da conta do dono.
+Custo zero: front-end no **GitHub Pages** e servidor + banco no **Google Apps Script + Google Planilhas** da conta do suporte (um por cliente).
 
 - **App:** https://dnpmanutencao.github.io/pdv-lanchonete/
 - **Servidor:** `apps-script/Code.gs`, um por cliente, na conta Google do suporte.
