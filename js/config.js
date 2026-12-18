@@ -11,7 +11,7 @@ window.APP_CONFIG = {
    * Link do cliente: https://…/pdv-lanchonete/?c=CODIGO  (fica salvo no aparelho).
    * Também aceita ?api=URL_DO_SERVIDOR. */
   CLIENTES: {
-    // vaiumcafe: 'https://script.google.com/macros/s/XXXX/exec'
+    vaiumcafe: 'https://script.google.com/macros/s/AKfycbz2qBhIMaCzHUD_c5BR3XO7z4QF3UvaTSBcLSDFc4YxN3MGaPN5Pw_eky7Ap_dsInm7/exec'
   },
 
   /* Servidor fixo (opcional). Vazio = usa ?c= / ?api= ou pede na tela de login. */
