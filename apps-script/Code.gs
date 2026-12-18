@@ -22,7 +22,7 @@
  * =============================================================================
  */
 
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 const SUPORTE = 'suporte';
 const TZ = 'America/Sao_Paulo';
 const BACKUP_FOLDER = 'PDV - Backups (não apagar)';
@@ -117,8 +117,16 @@ function json(o) { return ContentService.createTextOutput(JSON.stringify(o)).set
 function ownerEmail() { return SUPORTE; }
 
 /* ============================ Banco (planilha) ============================ */
+const CACHED = { Config: 1, Usuarios: 1 };
 const DB = {
   _c: {},
+  _h: {},
+  head(n) {
+    if (this._c[n]) return this._c[n].h;
+    if (!this._h[n]) { const s = this.sheet(n); this._h[n] = s.getRange(1, 1, 1, Math.max(1, s.getLastColumn())).getValues()[0].map(String); }
+    return this._h[n];
+  },
+  touch(n) { if (CACHED[n]) CacheService.getScriptCache().remove('tbl:' + n); },
   sheet(n) {
     const ss = SpreadsheetApp.getActive();
     const s = ss.getSheetByName(n);
@@ -127,6 +135,15 @@ const DB = {
   },
   all(n) {
     if (this._c[n]) return this._c[n];
+    if (CACHED[n]) {
+      const raw = CacheService.getScriptCache().get('tbl:' + n);
+      if (raw) {
+        const t = JSON.parse(raw);
+        t.rows.forEach((o) => { const r = o.__r; delete o.__r; Object.defineProperty(o, '_row', { value: r, enumerable: false, writable: true }); });
+        this._c[n] = t;
+        return t;
+      }
+    }
     const v = this.sheet(n).getDataRange().getValues();
     const h = (v[0] || []).map(String);
     const rows = [];
@@ -143,29 +160,51 @@ const DB = {
       rows.push(o);
     }
     this._c[n] = { h, rows };
+    if (CACHED[n]) { try { CacheService.getScriptCache().put('tbl:' + n, JSON.stringify({ h, rows: rows.map((o) => Object.assign({ __r: o._row }, o)) }), 21600); } catch (e) { /* grande demais */ } }
     return this._c[n];
   },
   rows(n) { return this.all(n).rows; },
   find(n, k, val) { return this.rows(n).find((r) => String(r[k]) === String(val)); },
+  /** Busca rápida (TextFinder) sem carregar a tabela inteira. */
+  findFast(n, k, val) {
+    if (!val) return null;
+    if (this._c[n]) return this.find(n, k, val) || null;
+    const h = this.head(n);
+    const ci = h.indexOf(k);
+    const s = this.sheet(n);
+    const last = s.getLastRow();
+    if (ci < 0 || last < 2) return null;
+    const c = s.getRange(2, ci + 1, last - 1, 1).createTextFinder(String(val)).matchEntireCell(true).findNext();
+    if (!c) return null;
+    const r = c.getRow();
+    const v = s.getRange(r, 1, 1, h.length).getValues()[0];
+    const o = {};
+    h.forEach((kk, j) => { if (kk) o[kk] = v[j] instanceof Date ? Utilities.formatDate(v[j], TZ, "yyyy-MM-dd'T'HH:mm:ss") : v[j]; });
+    Object.defineProperty(o, '_row', { value: r, enumerable: false, writable: true });
+    return o;
+  },
   insert(n, objs) {
     if (!objs.length) return;
-    const t = this.all(n);
+    const h = this.head(n);
     const s = this.sheet(n);
     const start = s.getLastRow() + 1;
     const need = start + objs.length - 1 - s.getMaxRows();
     if (need > 0) s.insertRowsAfter(s.getMaxRows(), need + 200);
-    s.getRange(start, 1, objs.length, t.h.length).setValues(objs.map((o) => t.h.map((k) => cell(o[k]))));
-    objs.forEach((o, i) => { Object.defineProperty(o, '_row', { value: start + i, enumerable: false, writable: true }); t.rows.push(o); });
+    s.getRange(start, 1, objs.length, h.length).setValues(objs.map((o) => h.map((k) => cell(o[k]))));
+    objs.forEach((o, i) => { Object.defineProperty(o, '_row', { value: start + i, enumerable: false, writable: true }); if (this._c[n]) this._c[n].rows.push(o); });
+    this.touch(n);
   },
   update(n, o) {
-    const t = this.all(n);
-    this.sheet(n).getRange(o._row, 1, 1, t.h.length).setValues([t.h.map((k) => cell(o[k]))]);
+    const h = this.head(n);
+    this.sheet(n).getRange(o._row, 1, 1, h.length).setValues([h.map((k) => cell(o[k]))]);
+    this.touch(n);
   },
   replaceAll(n, objs) {
     const s = this.sheet(n);
     const last = s.getLastRow();
     if (last > 1) s.getRange(2, 1, last - 1, Math.max(1, s.getLastColumn())).clearContent();
-    delete this._c[n];
+    delete this._c[n]; delete this._h[n];
+    this.touch(n);
     this.all(n);
     this.insert(n, objs);
   }
@@ -277,7 +316,7 @@ function doPost(e) {
 function withLock(fn) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(25000)) throw E('Sistema ocupado. Tente novamente em alguns segundos.', 'REDE');
-  try { DB._c = {}; return fn(); } finally { lock.releaseLock(); }
+  try { DB._c = {}; DB._h = {}; return fn(); } finally { lock.releaseLock(); }
 }
 
 /* ============================ Sessão / Login ============================ */
@@ -568,7 +607,7 @@ const ACTIONS = {
   registrarVenda: {
     run(user, p, idem) {
       if (idem) {
-        const ex = DB.find('Vendas', 'idem', idem);
+        const ex = DB.findFast('Vendas', 'idem', idem);
         if (ex) return { venda: Object.assign({}, ex), duplicado: true, patch: { Vendas: [Object.assign({}, ex)], Itens: DB.rows('Itens').filter((i) => i.vendaId === ex.id).map((i) => Object.assign({}, i)) } };
       }
       const forma = str(p.forma, 30);
@@ -676,7 +715,7 @@ const ACTIONS = {
 
   registrarPagamento: {
     run(user, p, idem) {
-      if (idem) { const ex = DB.find('Pagamentos', 'idem', idem); if (ex) return { pagamento: Object.assign({}, ex), duplicado: true, patch: { Pagamentos: [Object.assign({}, ex)] } }; }
+      if (idem) { const ex = DB.findFast('Pagamentos', 'idem', idem); if (ex) return { pagamento: Object.assign({}, ex), duplicado: true, patch: { Pagamentos: [Object.assign({}, ex)] } }; }
       const c = DB.find('Clientes', 'id', p.clienteId);
       if (!c) throw E('Cliente não encontrado.');
       const valor = r2(p.valor);

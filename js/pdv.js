@@ -320,7 +320,7 @@ const Pdv = {
     return h + Printer.footer();
   },
 
-  imprimirCupom(venda, itens) { Printer.cupom(this.cupomHtml(venda, itens || Fiados.itens(venda.id))); },
+  imprimirCupom(venda, itens) { Printer.comprovante(this.cupomHtml(venda, itens || Fiados.itens(venda.id)), `comprovante-${U.shortId(venda.id)}-${String(venda.data).slice(0, 10)}`); },
 
   async whatsapp(venda, itens) {
     const c = venda.clienteId ? Fiados.cliente(venda.clienteId) : null;

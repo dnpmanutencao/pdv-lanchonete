@@ -93,7 +93,7 @@ const Relatorios = {
     U.$('[data-xls]', el).addEventListener('click', () => this.xlsx(`${this.aba}_${U.today()}`, { [rep.title.slice(0, 30)]: rep.xrows ? rep.xrows() : rows() }));
     U.$('[data-pdf]', el).addEventListener('click', () => {
       const html = rep.pdf ? rep.pdf() : `<table><thead><tr>${cols.map((c) => `<th class="${c.r ? 'r' : ''}">${c.h}</th>`).join('')}</tr></thead><tbody>${rep.rows.map((r) => `<tr>${cols.map((c) => `<td class="${c.r ? 'r' : ''}">${c.x ? U.esc(c.x(r)) : this.fmt(r[c.k], c.f)}</td>`).join('')}</tr>`).join('')}</tbody>${rep.foot ? `<tfoot><tr class="tot">${cols.map((c) => `<td class="${c.r ? 'r' : ''}">${rep.foot[c.k] !== undefined ? this.fmt(rep.foot[c.k], c.f) : ''}</td>`).join('')}</tr></tfoot>` : ''}</table>`;
-      Printer.a4(rep.title, html, this.usaPeriodo.includes(this.aba) ? `Período: ${U.fmtDate(this.de)} a ${U.fmtDate(this.ate)}${this.filtroTxt()}` : `Posição em ${U.fmtDateTime(U.localIso())}`);
+      Printer.a4Pdf(rep.title, html, this.usaPeriodo.includes(this.aba) ? `Período: ${U.fmtDate(this.de)} a ${U.fmtDate(this.ate)}${this.filtroTxt()}` : `Posição em ${U.fmtDateTime(U.localIso())}`, `${rep.title}-${U.today()}`);
     });
     if (rep.bind) rep.bind(el);
   },

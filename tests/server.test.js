@@ -9,6 +9,7 @@ function mkSheet(name){ const s={name,data:[],maxRows:1000,
   getRange(r,c,nr=1,nc=1){ const sh=this; return { getValues(){ const out=[]; for(let i=0;i<nr;i++){ const row=[]; for(let j=0;j<nc;j++){ const v=(sh.data[r-1+i]||[])[c-1+j]; row.push(v===undefined?'':v);} out.push(row);} return out; },
     setValues(v){ if(r-1+nr>sh.maxRows) throw new Error('out of bounds'); for(let i=0;i<v.length;i++){ sh.data[r-1+i]=sh.data[r-1+i]||[]; for(let j=0;j<v[i].length;j++){ let x=v[i][j]; if(typeof x==='string'&&x.startsWith("'")) x=x.slice(1); sh.data[r-1+i][c-1+j]=x; } } return this; },
     setFontWeight(){return this}, setBackground(){return this}, setNumberFormat(){return this},
+    createTextFinder(val){ return { matchEntireCell(){return this}, findNext(){ for(let i=0;i<nr;i++){ const x=(sh.data[r-1+i]||[])[c-1]; if(String(x)===String(val)) return {getRow:()=>r+i}; } return null; } }; },
     clearContent(){ for(let i=0;i<nr;i++) if(sh.data[r-1+i]) for(let j=0;j<nc;j++) sh.data[r-1+i][c-1+j]=''; return this; } }; },
   getDataRange(){ return this.getRange(1,1,Math.max(1,this.getLastRow()),Math.max(1,this.getLastColumn())); },
   setFrozenRows(){}, getProtections(){return []}, protect(){ return {setDescription(){return {setWarningOnly(){}}}}; } }; return s; }
@@ -42,7 +43,7 @@ r=call('bootstrap',{},adm); check('bloqueia uso antes de trocar a senha', !r.ok 
 r=call('alterarSenha',{atual:PW,nova:'Cafe@2026'},adm); check('troca de senha', r.ok && !r.user.trocarSenha, r);
 r=call('login',{usuario:'ana',senha:'x'}); check('usuário inexistente recusado', !r.ok && r.codigo==='SESSAO', r);
 for(let i=0;i<5;i++) r=call('login',{usuario:'suporte',senha:'errada'}); r=call('login',{usuario:'suporte',senha:'Cafe@2026'}); check('bloqueio após 5 senhas erradas', !r.ok && /bloqueado/.test(r.erro), r);
-ctx.DB._c={}; const su=ctx.DB.find('Usuarios','email','suporte'); su.bloqueadoAte=''; ctx.DB.update('Usuarios',su);
+ctx.DB._c={}; ctx.DB._h={}; const su=ctx.DB.find('Usuarios','email','suporte'); su.bloqueadoAte=''; ctx.DB.update('Usuarios',su);
 r=call('salvarUsuario',{usuario:{email:'ana',nome:'Ana',perfil:'funcionario',senha:'ana123'}},adm); check('admin cadastra funcionária com senha', r.ok, r);
 r=call('login',{usuario:'ana',senha:'ana123'}); const fun=r.token; check('funcionária entra (troca pedida)', r.ok && r.user.perfil==='funcionario' && r.user.trocarSenha, r);
 r=call('alterarSenha',{atual:'ana123',nova:'ana4567'},fun); check('funcionária troca senha', r.ok, r);
@@ -60,8 +61,9 @@ r=call('salvarCliente',{cliente:{id:joao.id,nome:'João da Silva',limite:50,praz
 r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:cafe.id,quantidade:2},{produtoId:pao.id,quantidade:3}]},fun,'K1'); const v1=r.venda;
 check('lança fiado com vários produtos', r.ok && v1.total===22 && v1.operador==='ana' && v1.vencimento, r);
 r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:cafe.id,quantidade:2},{produtoId:pao.id,quantidade:3}]},fun,'K1'); check('mesma chave não duplica (queda de internet)', r.ok && ss.getSheetByName('Vendas').getLastRow()===2, r);
+[...cache.keys()].filter(k=>k.startsWith('idem:')).forEach(k=>cache.delete(k)); r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:cafe.id,quantidade:2}]},fun,'K1'); check('mesma chave não duplica mesmo após 6h (busca na planilha)', r.ok && r.duplicado && ss.getSheetByName('Vendas').getLastRow()===2, r);
 r=call('salvarProduto',{produto:{id:cafe.id,nome:'Café expresso',preco:6,tipo:'revenda',custo:1.2,estoqueMin:5}},adm); check('preço alterado', r.ok);
-ctx.DB._c={}; const its=ctx.DB.rows('Itens').filter(i=>i.vendaId===v1.id);
+ctx.DB._c={}; ctx.DB._h={}; const its=ctx.DB.rows('Itens').filter(i=>i.vendaId===v1.id);
 check('venda antiga mantém preço original', its.find(i=>i.produtoId===cafe.id).preco===5, its);
 r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:cafe.id,quantidade:6}]},fun,'K2'); check('estouro de limite pede PIN do admin', !r.ok && r.codigo==='AUTORIZAR', r);
 r=call('registrarVenda',{forma:'fiado',clienteId:joao.id,itens:[{produtoId:cafe.id,quantidade:6}]},adm,'K3'); check('admin precisa confirmar exceção', !r.ok && r.codigo==='CONFIRMAR', r);
@@ -76,9 +78,9 @@ r=call('registrarPagamento',{clienteId:joao.id,valor:20,forma:'pix'},fun,'P1'); 
 r=call('registrarPagamento',{clienteId:joao.id,valor:100,forma:'dinheiro'},fun,'P3'); check('não aceita valor maior que o saldo', !r.ok, r);
 r=call('registrarPagamento',{clienteId:joao.id,valor:38,forma:'dinheiro'},fun,'P4'); check('quita o saldo restante', r.ok && r.saldo===0, r);
 r=call('cancelarVenda',{id:v1.id,motivo:'lançado errado'},fun); check('funcionária precisa de PIN para cancelar', !r.ok && r.codigo==='AUTORIZAR', r);
-r=call('cancelarVenda',{id:v1.id,motivo:'lançado errado',autorizacao:{pin:'4821'}},fun); ctx.DB._c={}; const vv=ctx.DB.find('Vendas','id',v1.id);
+r=call('cancelarVenda',{id:v1.id,motivo:'lançado errado',autorizacao:{pin:'4821'}},fun); ctx.DB._c={}; ctx.DB._h={}; const vv=ctx.DB.find('Vendas','id',v1.id);
 check('cancelamento mantém registro original no histórico', r.ok && vv && vv.status==='CANCELADA' && vv.total===22 && vv.motivoCancelamento==='lançado errado', vv);
-ctx.DB._c={}; check('estoque devolvido no cancelamento', ctx.DB.find('Produtos','id',pao.id).estoque===3, ctx.DB.find('Produtos','id',pao.id));
+ctx.DB._c={}; ctx.DB._h={}; check('estoque devolvido no cancelamento', ctx.DB.find('Produtos','id',pao.id).estoque===3, ctx.DB.find('Produtos','id',pao.id));
 r=call('cancelarVenda',{id:v1.id,motivo:'de novo'},adm); check('não cancela duas vezes', !r.ok, r);
 r=call('estornarPagamento',{id:ctx.DB.rows('Pagamentos')[0].id,motivo:'pix não caiu'},adm); check('estorno de pagamento (admin)', r.ok && r.patch.Pagamentos[0].status==='ESTORNADO', r);
 r=call('bloquearCliente',{id:joao.id,bloqueado:true,motivo:'atrasos frequentes'},adm); check('bloqueio de cliente', r.ok);
@@ -89,5 +91,5 @@ r=call('auditoria',{},adm); const acoes=r.rows.map(x=>x.acao); check('auditoria 
 r=call('bootstrap',{}, 'token-falso'); check('sessão inválida bloqueada', !r.ok && r.codigo==='SESSAO', r);
 r=call('salvarUsuario',{usuario:{email:'suporte',perfil:'funcionario'}},adm); check('suporte não pode ser rebaixado', !r.ok, r);
 r=call('salvarConfig',{valores:{formas:JSON.stringify([{id:'dinheiro',nome:'Dinheiro',tipo:'dinheiro',taxa:0},{id:'vr',nome:'Vale-refeição',tipo:'outro',taxa:3.5}])}},adm); check('formas de pagamento configuráveis', r.ok && JSON.parse(r.config.formas)[1].nome==='Vale-refeição', r);
-r=call('salvarCliente',{cliente:{nome:'=HYPERLINK("x")'}},adm); ctx.DB._c={}; const raw=ss.getSheetByName('Clientes').data.find(x=>String(x[1]).includes('HYPERLINK')); check('fórmula maliciosa gravada como texto', r.ok && raw && raw[1]==='=HYPERLINK("x")' , raw);
+r=call('salvarCliente',{cliente:{nome:'=HYPERLINK("x")'}},adm); ctx.DB._c={}; ctx.DB._h={}; const raw=ss.getSheetByName('Clientes').data.find(x=>String(x[1]).includes('HYPERLINK')); check('fórmula maliciosa gravada como texto', r.ok && raw && raw[1]==='=HYPERLINK("x")' , raw);
 console.log(fails? `\n${fails} FALHA(S)` : '\nTODOS OS TESTES PASSARAM');

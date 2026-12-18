@@ -340,33 +340,79 @@ const Ops = {
 
 /* ------------------------------ Impressão ------------------------------ */
 const Printer = {
+  largura() { return String(Store.config.cupomLargura) === '58' ? '58' : '80'; },
   _page(css) {
     let st = U.$('#page-style');
     if (!st) { st = document.createElement('style'); st.id = 'page-style'; document.head.appendChild(st); }
     st.textContent = `@media print { @page { ${css} } }`;
   },
-  _go(html) {
+  _waitImgs(root) { return Promise.all(U.$$('img', root).map((i) => (i.complete ? 1 : new Promise((r) => { i.onload = r; i.onerror = r; })))); },
+  _print(html) {
     const area = U.$('#print-area');
     area.innerHTML = html;
-    const imgs = U.$$('img', area);
-    Promise.all(imgs.map((i) => (i.complete ? 1 : new Promise((r) => { i.onload = r; i.onerror = r; })))).then(() => setTimeout(() => window.print(), 80));
+    this._waitImgs(area).then(() => setTimeout(() => window.print(), 80));
   },
-  cupom(html) {
-    const w = String(Store.config.cupomLargura) === '58' ? '58' : '80';
-    document.body.classList.remove('paper-58', 'paper-80');
-    document.body.classList.add('paper-' + w);
-    this._page(`size: ${w}mm auto; margin: 0;`);
-    this._go(`<div class="cupom">${html}<div class="c-feed"></div></div>`);
-  },
-  a4(titulo, html, subtitulo = '') {
+  cupomWrap(html) { return `<div class="cupom w${this.largura()}">${html}<div class="c-feed"></div></div>`; },
+  a4Wrap(titulo, html, subtitulo = '') {
     const e = Store.config;
-    this._page('size: A4; margin: 12mm;');
-    this._go(`<div class="a4">
+    return `<div class="a4">
       <div class="a4-head"><div><h1>${U.esc(titulo)}</h1><div>${U.esc(subtitulo)}</div></div>
         <div class="r">${e.logo ? `<img src="${e.logo}" alt=""><br>` : ''}<b>${U.esc(e.fantasia || e.nome || '')}</b>${e.cnpj ? `<br>CNPJ/CPF ${U.esc(e.cnpj)}` : ''}${e.telefone ? `<br>${U.esc(e.telefone)}` : ''}</div></div>
       ${html}
-      <div class="a4-foot">Gerado em ${U.fmtDateTime(U.localIso())} por ${U.esc(Store.usuarioNome(Auth.user() && Auth.user().email))} — ${U.esc(e.fantasia || e.nome || '')}</div>
-    </div>`);
+      <div class="a4-foot">Gerado em ${U.fmtDateTime(U.localIso())} por ${U.esc(Store.usuarioNome(Auth.user() && Auth.user().email))} — ${U.esc(e.fantasia || e.nome || '')}</div></div>`;
+  },
+  /** Impressão térmica (cupom) */
+  cupom(html) { this._page(`size: ${this.largura()}mm auto; margin: 0;`); this._print(this.cupomWrap(html)); },
+  /** Impressão A4 */
+  a4(titulo, html, subtitulo = '') { this._page('size: A4; margin: 12mm;'); this._print(this.a4Wrap(titulo, html, subtitulo)); },
+
+  /** Gera arquivo PDF e abre compartilhar (celular) ou baixa (computador). */
+  async pdf(markup, nome, tipo = 'a4') {
+    UI.loading('Gerando PDF…');
+    const box = document.createElement('div');
+    box.style.cssText = 'position:fixed;left:0;top:0;z-index:-1;background:#fff;pointer-events:none;opacity:0';
+    box.innerHTML = markup;
+    document.body.appendChild(box);
+    try {
+      if (!window.html2pdf) {
+        await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js'; s.onload = res; s.onerror = () => rej(new Error('Não foi possível carregar o gerador de PDF. Verifique a internet.')); document.head.appendChild(s); });
+      }
+      await this._waitImgs(box);
+      const el = box.firstElementChild;
+      box.style.opacity = '1';
+      const file = `${U.slug(nome)}.pdf`;
+      const mm = (px) => px * 25.4 / 96;
+      const opt = tipo === 'cupom'
+        ? { margin: 0, filename: file, image: { type: 'jpeg', quality: 0.95 }, html2canvas: { scale: 3, backgroundColor: '#ffffff' }, jsPDF: { unit: 'mm', format: [Number(this.largura()), Math.max(60, mm(el.scrollHeight) + 4)], orientation: 'portrait' } }
+        : { margin: [10, 10, 12, 10], filename: file, image: { type: 'jpeg', quality: 0.95 }, html2canvas: { scale: 2, backgroundColor: '#ffffff' }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }, pagebreak: { mode: ['css', 'legacy'], avoid: 'tr' } };
+      const blob = await html2pdf().set(opt).from(el).outputPdf('blob');
+      const f = new File([blob], file, { type: 'application/pdf' });
+      UI.loading(false);
+      if (navigator.canShare && navigator.canShare({ files: [f] }) && /Android|iPhone|iPad/i.test(navigator.userAgent)) {
+        try { await navigator.share({ files: [f], title: nome }); return; } catch (e) { if (e.name === 'AbortError') return; }
+      }
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = file;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      UI.toast('PDF gerado.');
+    } catch (e) {
+      UI.toast(e.message || 'Falha ao gerar PDF.', 'err');
+    } finally { UI.loading(false); box.remove(); }
+  },
+  cupomPdf(html, nome) { return this.pdf(this.cupomWrap(html), nome, 'cupom'); },
+  a4Pdf(titulo, html, subtitulo, nome) { return this.pdf(this.a4Wrap(titulo, html, subtitulo), nome || titulo, 'a4'); },
+
+  /** Pergunta: imprimir na térmica ou gerar PDF */
+  async comprovante(html, nome) {
+    const r = await UI.modal({
+      title: 'Comprovante', icon: 'receipt',
+      body: '<p class="text-2">Como deseja emitir?</p>',
+      actions: [{ label: 'Imprimir (térmica)', value: 'p', icon: 'printer' }, { label: 'Gerar PDF', value: 'pdf', cls: 'btn-primary', icon: 'download' }]
+    });
+    if (!r) return;
+    if (r.value === 'p') this.cupom(html);
+    else this.cupomPdf(html, nome);
   },
   header() {
     const e = Store.config;
@@ -1249,6 +1295,11 @@ const Config = {
 
 /* ------------------------------ Inicialização ------------------------------ */
 function boot() {
+  /* bibliotecas externas carregam em segundo plano (não travam a abertura) */
+  const qr = document.createElement('script');
+  qr.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';
+  qr.async = true;
+  document.head.appendChild(qr);
   UI.hydrateIcons();
   U.$('#app-version').textContent = 'v' + window.APP_CONFIG.VERSION;
 

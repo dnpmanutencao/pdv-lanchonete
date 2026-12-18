@@ -436,34 +436,38 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--brand); }
 
 /* ----------------------------- Impressão ----------------------------- */
 #print-area { display: none; }
+/* conteúdo de cupom / A4 (usado na impressão e na geração de PDF) */
+.cupom { font-family: "Courier New", ui-monospace, monospace; color: #000; background: #fff; font-size: 11px; line-height: 1.28; }
+.cupom.w58 { width: 58mm; padding: 1mm 2mm; font-size: 10px; }
+.cupom.w80 { width: 80mm; padding: 2mm 3mm; font-size: 11.5px; }
+.cupom .c-center { text-align: center; }
+.cupom .c-title { font-size: 1.3em; font-weight: 700; }
+.cupom .c-bold { font-weight: 700; margin: 1mm 0; }
+.cupom .c-small { font-size: .9em; }
+.cupom .c-logo { max-width: 55%; max-height: 22mm; filter: grayscale(1) contrast(1.3); margin-bottom: 1mm; }
+.cupom .c-qr { width: 30mm; height: 30mm; image-rendering: pixelated; }
+.cupom .c-sep { border-top: 1px dashed #000; margin: 1.5mm 0; }
+.cupom .c-row { display: flex; justify-content: space-between; gap: 2mm; }
+.cupom .c-row span:last-child { text-align: right; white-space: nowrap; }
+.cupom .c-item { font-weight: 700; margin-top: .8mm; }
+.cupom .c-total { font-size: 1.3em; font-weight: 700; margin: 1mm 0; }
+.cupom .c-sign { text-align: center; margin-top: 9mm; }
+.cupom .c-feed { height: 6mm; }
+.a4 { font-family: var(--font); color: #111; background: #fff; font-size: 10.5pt; width: 190mm; }
+.a4 h1 { font-size: 16pt; margin-bottom: 2mm; }
+.a4 .a4-head { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #111; padding-bottom: 3mm; margin-bottom: 4mm; gap: 6mm; }
+.a4 .a4-head img { max-height: 16mm; }
+.a4 table { width: 100%; border-collapse: collapse; margin: 3mm 0; }
+.a4 th, .a4 td { border-bottom: 1px solid #ccc; padding: 1.6mm 2mm; text-align: left; font-size: 9pt; vertical-align: top; }
+.a4 th { background: #f1f1f1; }
+.a4 tr { page-break-inside: avoid; }
+.a4 .r { text-align: right; }
+.a4 .a4-foot { margin-top: 6mm; font-size: 8.5pt; color: #555; border-top: 1px solid #ccc; padding-top: 2mm; }
+.a4 .tot { font-weight: 700; }
+
 @media print {
   html, body { background: #fff !important; height: auto; }
   body > *:not(#print-area) { display: none !important; }
   #print-area { display: block !important; }
-  .cupom { font-family: "Courier New", ui-monospace, monospace; color: #000; font-size: 11px; line-height: 1.28; }
-  body.paper-58 .cupom { width: 58mm; padding: 1mm 2mm; font-size: 10px; }
-  body.paper-80 .cupom { width: 80mm; padding: 2mm 3mm; font-size: 11.5px; }
-  .c-center { text-align: center; }
-  .c-title { font-size: 1.3em; font-weight: 700; }
-  .c-bold { font-weight: 700; margin: 1mm 0; }
-  .c-small { font-size: .9em; }
-  .c-logo { max-width: 55%; max-height: 22mm; filter: grayscale(1) contrast(1.3); margin-bottom: 1mm; }
-  .c-qr { width: 30mm; height: 30mm; image-rendering: pixelated; }
-  .c-sep { border-top: 1px dashed #000; margin: 1.5mm 0; }
-  .c-row { display: flex; justify-content: space-between; gap: 2mm; }
-  .c-row span:last-child { text-align: right; white-space: nowrap; }
-  .c-item { font-weight: 700; margin-top: .8mm; }
-  .c-total { font-size: 1.3em; font-weight: 700; margin: 1mm 0; }
-  .c-sign { text-align: center; margin-top: 9mm; }
-  .c-feed { height: 10mm; }
-  .a4 { font-family: var(--font); color: #111; font-size: 10.5pt; padding: 0; }
-  .a4 h1 { font-size: 16pt; margin-bottom: 2mm; }
-  .a4 .a4-head { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #111; padding-bottom: 3mm; margin-bottom: 4mm; }
-  .a4 .a4-head img { max-height: 16mm; }
-  .a4 table { width: 100%; border-collapse: collapse; margin: 3mm 0; }
-  .a4 th, .a4 td { border-bottom: 1px solid #ccc; padding: 1.6mm 2mm; text-align: left; font-size: 9.5pt; }
-  .a4 th { background: #f1f1f1; }
-  .a4 .r { text-align: right; }
-  .a4 .a4-foot { margin-top: 6mm; font-size: 8.5pt; color: #555; border-top: 1px solid #ccc; padding-top: 2mm; }
-  .a4 .tot { font-weight: 700; }
+  .a4 { width: auto; }
 }

@@ -453,7 +453,7 @@ const Fiados = {
     if (saldoAtual <= 0.004) h += '<div class="c-center c-bold">*** CONTA QUITADA ***</div>';
     h += `<div class="c-sep"></div><div class="c-small">Recebemos de ${U.esc(c.nome)} a importância de ${U.money(pg.valor)} referente a compras no fiado.</div>`;
     h += `<div class="c-sign">_____________________________<br>${U.esc(this.nomeLoja())}</div>` + Printer.footer();
-    Printer.cupom(h);
+    Printer.comprovante(h, `recibo-${c.nome}-${String(pg.data).slice(0, 10)}`);
   },
 
   dadosExtrato(c, de, ate) {
@@ -472,7 +472,7 @@ const Fiados = {
       title: 'Extrato do cliente', icon: 'file',
       body: `<p class="text-2">${U.esc(c.nome)} — escolha o período (vazio = desde o início).</p>
         <div class="grid2">${UI.field('De', 'de', de, 'type="date"')}${UI.field('Até', 'ate', ate || U.today(), 'type="date"')}</div>`,
-      actions: [{ label: 'WhatsApp', value: 'w', icon: 'whatsapp' }, { label: 'Cupom', value: 'c', icon: 'receipt' }, { label: 'A4 / PDF', value: 'a', icon: 'printer', cls: 'btn-primary' }]
+      actions: [{ label: 'WhatsApp', value: 'w', icon: 'whatsapp' }, { label: 'Cupom', value: 'c', icon: 'receipt' }, { label: 'PDF (A4)', value: 'a', icon: 'download', cls: 'btn-primary' }]
     });
     if (!r) return;
     const { de: d1, ate: d2 } = r.data;
@@ -495,12 +495,12 @@ const Fiados = {
         : `Pagamento (${U.esc(Store.forma(o.forma).nome)})`;
       return `<tr style="${anul ? 'text-decoration:line-through;color:#888' : ''}"><td>${U.fmtDateTime(o.data)}</td><td>${desc}${anul ? ` <i>(${m.t === 'v' ? 'cancelado' : 'estornado'}: ${U.esc(m.t === 'v' ? o.motivoCancelamento : o.motivoEstorno)})</i>` : ''}</td><td>${U.esc(Store.usuarioNome(o.operador))}</td><td class="r">${m.t === 'v' ? U.money(o.total) : ''}</td><td class="r">${m.t === 'p' ? U.money(o.valor) : ''}</td><td class="r">${U.money(s)}</td></tr>`;
     }).join('');
-    Printer.a4('Extrato de conta — fiado', `
+    Printer.a4Pdf('Extrato de conta — fiado', `
       <p><b>Cliente:</b> ${U.esc(c.nome)}${c.apelido ? ` (“${U.esc(c.apelido)}”)` : ''} · <b>Telefone:</b> ${U.esc(U.fmtPhone(c.telefone) || '—')}<br><b>Período:</b> ${this.periodoTxt(de, ate)}</p>
       <table><thead><tr><th>Data</th><th>Descrição</th><th>Responsável</th><th class="r">Compra</th><th class="r">Pagamento</th><th class="r">Saldo</th></tr></thead>
       <tbody>${de ? `<tr><td colspan="5"><i>Saldo anterior</i></td><td class="r">${U.money(saldoInicial)}</td></tr>` : ''}${rows || '<tr><td colspan="6">Sem movimentações no período.</td></tr>'}</tbody>
       <tfoot><tr class="tot"><td colspan="3">Totais do período</td><td class="r">${U.money(comp)}</td><td class="r">${U.money(pag)}</td><td class="r">${U.money(s)}</td></tr></tfoot></table>
-      <p><b>Saldo devedor atualizado: ${U.money(this.saldo(c.id))}</b></p>`, `${c.nome} · ${this.periodoTxt(de, ate)}`);
+      <p><b>Saldo devedor atualizado: ${U.money(this.saldo(c.id))}</b></p>`, `${c.nome} · ${this.periodoTxt(de, ate)}`, `extrato-${c.nome}-${U.today()}`);
   },
 
   extratoCupom(c, de, ate) {
@@ -519,7 +519,7 @@ const Fiados = {
     if (Store.config.pixChave && r.saldo > 0) {
       try { const qr = PaymentService.Pix.qrDataUrl(PaymentService.Pix.fromEmpresa(r.saldo, 'EXT' + c.id), 180); if (qr) h += `<div class="c-center"><div>Pague via PIX</div><img class="c-qr" src="${qr}" alt=""></div>`; } catch (e) { /* sem chave válida */ }
     }
-    Printer.cupom(h + Printer.footer());
+    Printer.comprovante(h + Printer.footer(), `extrato-${c.nome}-${U.today()}`);
   },
 
   textoExtrato(c, de, ate) {
