@@ -10,7 +10,7 @@ window.APP_CONFIG = {
    * Pode ficar vazio: nesse caso o app pede o Client ID na tela de login
    * e guarda no navegador (localStorage). Preencher aqui evita digitar
    * em cada dispositivo. */
-  GOOGLE_CLIENT_ID: '',
+  GOOGLE_CLIENT_ID: '292400696874-1skdmsr1a6cup6eabvt26ms0v72robi6.apps.googleusercontent.com',
 
   /* drive.file = o app só enxerga arquivos que ele mesmo criou no Drive
    * do dono. A Sheets API aceita esse escopo para planilhas criadas pelo app,
