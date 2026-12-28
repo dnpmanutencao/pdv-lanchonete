@@ -471,3 +471,9 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--brand); }
   #print-area { display: block !important; }
   .a4 { width: auto; }
 }
+
+.saldo-now { display: flex; gap: .6rem; margin: .55rem 0 .2rem; }
+.saldo-now > div { flex: 1; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r); padding: .5rem .7rem; display: flex; flex-direction: column; }
+.saldo-now span { font-size: .72rem; color: var(--text-2); text-transform: uppercase; letter-spacing: .03em; }
+.saldo-now b { font-size: 1.2rem; font-variant-numeric: tabular-nums; }
+.saldo-now small { font-size: .75rem; font-weight: 600; }

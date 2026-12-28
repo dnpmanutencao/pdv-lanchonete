@@ -71,13 +71,13 @@ const PaymentService = (() => {
   const ManualTerminal = {
     id: 'manual',
     nome: 'Maquininha avulsa (confirmação manual)',
-    async charge({ amount, forma }) {
+    async charge({ amount, forma, topo }) {
       const credito = /cr[eé]d/i.test(forma.nome) || forma.id === 'credito';
       const r = await UI.modal({
         title: forma.nome,
         icon: 'card',
         body: `
-          <div class="big-value">${U.money(amount)}<small>Digite o valor na maquininha e passe ou aproxime o cartão</small></div>
+          ${topo || ''}<div class="big-value">${U.money(amount)}<small>Digite o valor na maquininha e passe ou aproxime o cartão</small></div>
           ${U.num(forma.taxa) ? `<div class="alert alert-info">${UI.icon('alert')}<span>Taxa estimada (${U.pct(forma.taxa)}): <b>${U.money(fee(forma.id, amount))}</b></span></div>` : ''}
           ${credito ? UI.select('Parcelas', 'parcelas', Array.from({ length: 12 }, (_, i) => [i + 1, (i + 1) + 'x']), 1) : ''}
           ${UI.field('NSU / código de autorização (opcional)', 'nsu', '', 'autocomplete="off" inputmode="numeric"')}`,
@@ -98,12 +98,12 @@ const PaymentService = (() => {
 
   /* ------------------------------ Fluxos por tipo ------------------------------ */
   const flows = {
-    async dinheiro({ amount, forma }) {
+    async dinheiro({ amount, forma, topo }) {
       const notas = [...new Set([amount, ...[5, 10, 20, 50, 100, 200].filter((v) => v > amount)])].slice(0, 5);
       const r = await UI.modal({
         title: forma.nome, icon: 'cash',
         body: `
-          <div class="big-value">${U.money(amount)}<small>Total a receber</small></div>
+          ${topo || ''}<div class="big-value">${U.money(amount)}<small>Total a receber</small></div>
           <label class="field"><span>Valor recebido</span><input name="recebido" class="input-money" type="number" step="0.01" min="0" inputmode="decimal" value="${amount.toFixed(2)}"></label>
           <div class="quick">${notas.map((v) => `<button type="button" class="btn btn-sm" data-v="${v}">${U.money(v)}</button>`).join('')}</div>
           <div class="troco-box"><span>Troco</span><span data-troco>${U.money(0)}</span></div>`,
@@ -123,13 +123,13 @@ const PaymentService = (() => {
       return { recebido, troco: U.r2(recebido - amount) };
     },
 
-    async pix({ amount, forma, saleId }) {
+    async pix({ amount, forma, saleId, topo }) {
       const payload = Pix.fromEmpresa(amount, saleId);
       const qr = Pix.qrDataUrl(payload, 260);
       const r = await UI.modal({
         title: forma.nome, icon: 'qr',
         body: `
-          <div class="big-value">${U.money(amount)}</div>
+          ${topo || ''}<div class="big-value">${U.money(amount)}</div>
           <div class="qr-box">${qr ? `<img src="${qr}" alt="QR Code PIX">` : ''}<span class="small muted">Peça para o cliente escanear no app do banco</span></div>
           <label class="field"><span>PIX Copia e Cola</span><textarea readonly rows="3" class="mono">${U.esc(payload)}</textarea></label>
           <button type="button" class="btn btn-sm btn-soft" data-copy>${UI.icon('copy', 'sm')} Copiar código</button>
@@ -148,10 +148,10 @@ const PaymentService = (() => {
       return { transacao: r.transacao || '', parcelas: r.parcelas || 1 };
     },
 
-    async outro({ amount, forma }) {
+    async outro({ amount, forma, topo }) {
       const r = await UI.modal({
         title: forma.nome, icon: 'wallet',
-        body: `<div class="big-value">${U.money(amount)}</div>${UI.field('Referência (opcional)', 'ref', '', 'autocomplete="off"')}`,
+        body: `${topo || ''}<div class="big-value">${U.money(amount)}</div>${UI.field('Referência (opcional)', 'ref', '', 'autocomplete="off"')}`,
         actions: [{ label: 'Cancelar', value: null }, { label: 'Confirmar recebimento', value: 'ok', cls: 'btn-primary', icon: 'check' }]
       });
       if (!r) return null;

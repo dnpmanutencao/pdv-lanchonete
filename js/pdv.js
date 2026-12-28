@@ -140,6 +140,16 @@ const Pdv = {
     return msgs.map(([t, m]) => `<div class="alert alert-${t}" style="margin:.5rem 0 0">${UI.icon('alert', 'sm')}<span class="small">${U.esc(m)}</span></div>`).join('');
   },
 
+  /** Quanto o cliente deve agora (e depois desta compra, se for no fiado). */
+  saldoBox(c, comFiado = true) {
+    const r = Fiados.resumo(c);
+    const tot = this.total();
+    return `<div class="saldo-now">
+      <div><span>Deve hoje</span><b class="${r.saldo > 0.004 ? 'neg' : 'pos'}">${U.money(r.saldo)}</b>${r.vencido > 0.004 ? `<small class="neg">${U.money(r.vencido)} vencido</small>` : ''}</div>
+      ${tot > 0 && comFiado ? `<div><span>Se lançar no fiado</span><b>${U.money(r.saldo + tot)}</b></div>` : ''}
+    </div>`;
+  },
+
   cartHtml() {
     const c = this.clienteId ? Fiados.cliente(this.clienteId) : null;
     const r = c ? Fiados.resumo(c) : null;
@@ -150,9 +160,10 @@ const Pdv = {
       <div class="card-b">
         <div class="cart-client ${c ? 'set' : ''}" data-cli>
           ${c ? UI.avatar(c.nome) : `<div class="kpi-ico" style="width:40px;height:40px">${UI.icon('user')}</div>`}
-          <div class="grow">${c ? `<b>${U.esc(Fiados.nomeExib(c))}</b><div class="xs muted">saldo ${U.money(r.saldo)}${r.limite !== null ? ' · disponível ' + U.money(Math.max(0, r.limite - r.saldo)) : ' · sem limite'}</div>` : '<b>Cliente (opcional)</b><div class="xs muted">obrigatório para fiado</div>'}</div>
+          <div class="grow">${c ? `<b>${U.esc(Fiados.nomeExib(c))}</b><div class="xs muted">${r.limite !== null ? 'limite ' + U.money(r.limite) : 'sem limite'}</div>` : '<b>Cliente (opcional)</b><div class="xs muted">obrigatório para fiado</div>'}</div>
           ${c ? `<button class="btn btn-ghost btn-icon btn-sm" data-unset aria-label="Remover cliente">${UI.icon('x')}</button>` : UI.icon('chevron')}
         </div>
+        ${c ? this.saldoBox(c) : ''}
         ${this.avisoCliente(c)}
         <div class="mt-s">${vazio ? UI.empty('cart', 'Carrinho vazio', 'Toque nos produtos para adicionar.') : this.cart.map((i, idx) => `
           <div class="cart-line">
@@ -197,7 +208,7 @@ const Pdv = {
     if (bar) {
       const n = this.cart.reduce((s, i) => s + (i.unidade === 'kg' ? 1 : i.quantidade), 0);
       bar.hidden = !this.cart.length && !this.clienteId;
-      bar.innerHTML = `<div class="grow"><small>${n} ite${n === 1 ? 'm' : 'ns'}${this.clienteId ? ' · ' + U.esc((Fiados.cliente(this.clienteId) || {}).nome || '') : ''}</small><b>${U.money(this.total())}</b></div><button class="btn btn-primary">Ver carrinho ${UI.icon('chevron', 'sm')}</button>`;
+      bar.innerHTML = `<div class="grow"><small>${n} ite${n === 1 ? 'm' : 'ns'}${this.clienteId && Fiados.cliente(this.clienteId) ? ' · ' + U.esc(Fiados.nomeExib(Fiados.cliente(this.clienteId))) + ' deve ' + U.money(Fiados.saldo(this.clienteId)) : ''}</small><b>${U.money(this.total())}</b></div><button class="btn btn-primary">Ver carrinho ${UI.icon('chevron', 'sm')}</button>`;
       bar.onclick = () => this.abrirCarrinhoMobile();
     }
   },
@@ -243,7 +254,7 @@ const Pdv = {
     const saleId = U.uid('S');
     let pagamento = {};
     if (formaId !== 'fiado') {
-      try { pagamento = await PaymentService.collect(formaId, { amount: total, saleId }); }
+      try { pagamento = await PaymentService.collect(formaId, { amount: total, saleId, topo: c ? `<div class="small text-2" style="margin-bottom:.5rem">${U.esc(Fiados.nomeExib(c))}</div>${this.saldoBox(c, false)}` : '' }); }
       catch (e) { return UI.toast(e.message, 'err'); }
       if (!pagamento) return;
     }
