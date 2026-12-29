@@ -29,7 +29,7 @@ const ctx={ console,
   UrlFetchApp:{ fetch(url){ const t=decodeURIComponent(url.split('id_token=')[1]); const [k,email]=t.split(':'); const ok=k==='tok'; return { getResponseCode:()=>ok?200:400, getContentText:()=>JSON.stringify({aud:'292400696874-1skdmsr1a6cup6eabvt26ms0v72robi6.apps.googleusercontent.com', email, email_verified:'true', exp: String(Math.floor(Date.now()/1000)+3600), name: email.split('@')[0]}) }; } },
   ContentService:{ createTextOutput:(s)=>({ s, setMimeType(){return this} }), MimeType:{JSON:'json'} },
   ScriptApp:{ getProjectTriggers:()=>[], newTrigger:()=>{ const c={timeBased:()=>c,everyDays:()=>c,atHour:()=>c,inTimezone:()=>c,onWeekDay:()=>c,create:()=>c}; return c; }, WeekDay:{SUNDAY:0}, deleteTrigger(){} },
-  DriveApp:{ getFoldersByName:()=>({hasNext:()=>false}), createFolder:(n)=>({ createFile:(b)=>({getUrl:()=>'https://drive/'+b.n}), getFiles:()=>({hasNext:()=>false}) }) },
+  DriveApp:{ Access:{ANYONE_WITH_LINK:'A'}, Permission:{VIEW:'V'}, trashed:[], getFileById:(id)=>({setTrashed:()=>ctx.DriveApp.trashed.push(id)}), getFoldersByName:()=>({hasNext:()=>false}), createFolder:(n)=>({ createFile:(b)=>({getUrl:()=>'https://drive/'+b.n, getId:()=>'F'+b.n.length+Math.random().toString(36).slice(2,6), setSharing:()=>{}}), getFiles:()=>({hasNext:()=>false}) }) },
   Logger:{ log(){} }
 };
 vm.createContext(ctx); vm.runInContext(src, ctx); const DBX=vm.runInContext("DB",ctx); Object.defineProperty(ctx,"DB",{get:()=>DBX});
@@ -93,6 +93,15 @@ r=call('salvarUsuario',{usuario:{email:'suporte',perfil:'funcionario'}},adm); ch
 r=call('salvarConfig',{valores:{formas:JSON.stringify([{id:'dinheiro',nome:'Dinheiro',tipo:'dinheiro',taxa:0},{id:'vr',nome:'Vale-refeição',tipo:'outro',taxa:3.5}])}},adm); check('formas de pagamento configuráveis', r.ok && JSON.parse(r.config.formas)[1].nome==='Vale-refeição', r);
 r=call('salvarCliente',{cliente:{nome:'=HYPERLINK("x")'}},adm); ctx.DB._c={}; ctx.DB._h={}; const raw=ss.getSheetByName('Clientes').data.find(x=>String(x[1]).includes('HYPERLINK')); check('fórmula maliciosa gravada como texto', r.ok && raw && raw[1]==='=HYPERLINK("x")' , raw);
 const du=(d,n)=>vm.runInContext(`diaUtilMesSeguinte('${d}',${n})`,ctx); check('5º dia útil: compra 18/12/2026 vence 08/01/2027 (1º de jan feriado)', du('2026-12-18',5)==='2027-01-08', du('2026-12-18',5)); check('5º dia útil pula Sexta-feira Santa (abr/2026)', du('2026-03-10',5)==='2026-04-08', du('2026-03-10',5));
+/* Foto de produto */
+{ let q=call('salvarProduto',{produto:{nome:'Brigadeiro',preco:3,foto:{mime:'image/jpeg',base64:'AAAA'}}},adm);
+  check('produto com foto', q.ok && /drive\.google\.com\/thumbnail\?id=/.test(q.produto.foto), q);
+  const f1=q.produto.foto;
+  q=call('salvarProduto',{produto:{id:q.produto.id,nome:'Brigadeiro',preco:3.5,removerFoto:true}},adm);
+  check('remove foto e apaga do Drive', q.ok && q.produto.foto==='' && ctx.DriveApp.trashed.length===1, q);
+  q=call('salvarProduto',{produto:{nome:'X',preco:1,foto:{mime:'text/html',base64:'AAAA'}}},adm);
+  check('recusa arquivo que não é imagem', !q.ok, q);
+}
 /* WhatsApp automático */
 { const sent=[]; ctx.UrlFetchApp.fetch=(url,o)=>{ sent.push({url,body:o.payload&&JSON.parse(o.payload)}); return {getResponseCode:()=>200,getContentText:()=>'{"messages":[{"id":"x"}]}'}; };
   let q=call('salvarWhatsApp',{token:'EAAG'+'x'.repeat(40),phoneId:'123',wabaId:'456'},adm); check('salva credenciais WhatsApp', q.ok, q);

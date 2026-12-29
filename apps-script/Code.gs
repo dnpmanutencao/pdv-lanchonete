@@ -22,18 +22,19 @@
  * =============================================================================
  */
 
-const VERSION = '2.4.0';
+const VERSION = '2.5.0';
 const SUPORTE = 'suporte';
 const TZ = 'America/Sao_Paulo';
 const BACKUP_FOLDER = 'PDV - Backups (não apagar)';
 const FILES_FOLDER = 'PDV - Comprovantes';
+const FOTOS_FOLDER = 'PDV - Fotos de produtos';
 const KEEP_BACKUPS = 30;
 
 const SCHEMA = {
   Config: ['chave', 'valor', 'atualizadoEm', 'atualizadoPor'],
   Usuarios: ['email', 'nome', 'perfil', 'ativo', 'pinHash', 'criadoEm', 'criadoPor', 'ultimoAcesso', 'senhaHash', 'senhaSalt', 'trocarSenha', 'tentativas', 'bloqueadoAte'],
   Clientes: ['id', 'nome', 'apelido', 'telefone', 'cpf', 'obs', 'limite', 'prazoDias', 'bloqueado', 'motivoBloqueio', 'ativo', 'criadoEm', 'criadoPor', 'atualizadoEm', 'atualizadoPor'],
-  Produtos: ['id', 'tipo', 'nome', 'categoria', 'unidade', 'preco', 'custo', 'estoque', 'estoqueMin', 'ativo', 'criadoEm', 'atualizadoEm', 'atualizadoPor'],
+  Produtos: ['id', 'tipo', 'nome', 'categoria', 'unidade', 'preco', 'custo', 'estoque', 'estoqueMin', 'ativo', 'criadoEm', 'atualizadoEm', 'atualizadoPor', 'foto'],
   Insumos: ['id', 'nome', 'unidade', 'custo', 'estoque', 'estoqueMin', 'atualizadoEm', 'atualizadoPor'],
   Fichas: ['produtoId', 'insumoId', 'quantidade', 'unidade'],
   Vendas: ['id', 'data', 'clienteId', 'forma', 'subtotal', 'desconto', 'total', 'taxa', 'liquido', 'cmv', 'recebido', 'troco', 'vencimento', 'transacao', 'obs', 'operador', 'status', 'canceladoEm', 'canceladoPor', 'motivoCancelamento', 'autorizadoPor', 'idem', 'baixa'],
@@ -58,7 +59,7 @@ const DEFAULT_FORMAS = [
 const DEFAULT_CONFIG = {
   nome: 'Vai um Café', fantasia: '', cnpj: '', telefone: '', endereco: '', cidade: '',
   pixChave: '', pixNome: '', pixCidade: '', logo: '', corPrimaria: '#6b3f26',
-  cupomLargura: '80', mensagemCupom: 'Obrigado pela preferência!',
+  cupomLargura: '80', impressoraModo: 'navegador', mensagemCupom: 'Obrigado pela preferência!',
   prazoPadrao: '30', limitePadrao: '', alertaLimitePct: '80', bloquearVencidos: 'false',
   vencimentoRegra: 'diaUtil', vencimentoDiaUtil: '5', controlarEstoque: 'false', autoWhatsapp: 'true', autoImprimir: 'true', waModo: 'manual',
   janelaDuplicidadeMin: '10', sessaoMinutos: '30', diasSemMovimento: '30',
@@ -66,7 +67,7 @@ const DEFAULT_CONFIG = {
   ultimoBackup: '', ultimoTesteRestauracao: '', resultadoTesteRestauracao: ''
 };
 const CONFIG_EDITAVEL = ['nome', 'fantasia', 'cnpj', 'telefone', 'endereco', 'cidade', 'pixChave', 'pixNome', 'pixCidade', 'logo',
-  'corPrimaria', 'cupomLargura', 'mensagemCupom', 'prazoPadrao', 'limitePadrao', 'alertaLimitePct', 'bloquearVencidos',
+  'corPrimaria', 'cupomLargura', 'impressoraModo', 'mensagemCupom', 'prazoPadrao', 'limitePadrao', 'alertaLimitePct', 'bloquearVencidos',
   'vencimentoRegra', 'vencimentoDiaUtil', 'controlarEstoque', 'autoWhatsapp', 'autoImprimir', 'waModo',
   'janelaDuplicidadeMin', 'sessaoMinutos', 'diasSemMovimento', 'formas'];
 
@@ -160,6 +161,14 @@ const DB = {
     if (this._c[n]) return this._c[n].h;
     if (!this._h[n]) { const s = this.sheet(n); this._h[n] = s.getRange(1, 1, 1, Math.max(1, s.getLastColumn())).getValues()[0].map(String); }
     return this._h[n];
+  },
+  /** Acrescenta uma coluna nova na tabela (atualização de versão sem reinstalar). */
+  ensureCol(n, k) {
+    const h = this.head(n);
+    if (h.indexOf(k) >= 0) return;
+    const s = this.sheet(n);
+    s.getRange(1, h.length + 1).setValue(k).setFontWeight('bold');
+    delete this._h[n]; delete this._c[n]; this.touch(n);
   },
   touch(n) { if (CACHED[n]) CacheService.getScriptCache().remove('tbl:' + n); },
   sheet(n) {
@@ -301,7 +310,7 @@ function instalar() {
   });
   ScriptApp.newTrigger('backupDiario').timeBased().everyDays(1).atHour(3).inTimezone(TZ).create();
   ScriptApp.newTrigger('testeSemanal').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(4).inTimezone(TZ).create();
-  pasta(BACKUP_FOLDER); pasta(FILES_FOLDER);
+  pasta(BACKUP_FOLDER); pasta(FILES_FOLDER); DB.ensureCol('Produtos', 'foto');
   audit(null, 'INSTALACAO', 'Sistema', VERSION, null, null, '', '');
   Logger.log(senha ? 'Instalado. Usuário: suporte | Senha inicial: ' + senha + ' (será pedida a troca no 1º acesso).' : 'Atualizado. Usuário suporte já existia.');
   Logger.log('Agora: Implantar › Nova implantação › App da Web (Executar como: Eu; Quem pode acessar: Qualquer pessoa).');
@@ -547,6 +556,21 @@ function aplicarBaixa(baixa, sinal, user) {
 
 /* ============================ Arquivos / Backup ============================ */
 function pasta(nome) { const it = DriveApp.getFoldersByName(nome); return it.hasNext() ? it.next() : DriveApp.createFolder(nome); }
+
+function salvarFoto(f, nome, antiga) {
+  const mime = String(f.mime || '');
+  if (!/^image\/(jpeg|png|webp)$/.test(mime)) throw E('A foto deve ser JPG, PNG ou WEBP.');
+  const bytes = Utilities.base64Decode(f.base64);
+  if (bytes.length > 1.5 * 1024 * 1024) throw E('Foto muito grande.');
+  const file = pasta(FOTOS_FOLDER).createFile(Utilities.newBlob(bytes, mime, nome));
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  apagarFoto(antiga);
+  return 'https://drive.google.com/thumbnail?id=' + file.getId() + '&sz=w400';
+}
+function apagarFoto(url) {
+  const m = String(url || '').match(/[?&]id=([\w-]+)/);
+  if (m) { try { DriveApp.getFileById(m[1]).setTrashed(true); } catch (e) { /* já removida */ } }
+}
 
 function salvarArquivo(f, nome) {
   if (!f || !f.base64) return '';
@@ -974,6 +998,8 @@ const ACTIONS = {
       o.estoqueMin = o.tipo === 'revenda' ? r4(x.estoqueMin) : 0;
       o.ativo = String(x.ativo === undefined ? true : isTrue(x.ativo));
       o.atualizadoEm = now(); o.atualizadoPor = user.email;
+      if (x.foto && x.foto.base64) { DB.ensureCol('Produtos', 'foto'); o.foto = salvarFoto(x.foto, 'produto-' + o.id + '-' + norm(nome).replace(/[^a-z0-9]+/g, '-').slice(0, 30), cur && cur.foto); }
+      else if (x.removerFoto && cur && cur.foto) { apagarFoto(cur.foto); o.foto = ''; }
       if (cur) DB.update('Produtos', o); else DB.insert('Produtos', [o]);
       const acao = !cur ? 'PRODUTO_CRIADO' : (num(antes.preco) !== preco ? 'PRECO_ALTERADO' : 'PRODUTO_ALTERADO');
       audit(user, acao, 'Produto', o.id, antes, Object.assign({}, o), str(p.motivo, 200), '');

@@ -67,6 +67,23 @@ const U = {
     return String(prazo ?? '') === '' ? '' : U.addDays(data, Math.max(0, Math.round(U.num(prazo))));
   },
   regraVencTxt() { const c = Store.config; return (c.vencimentoRegra || 'diaUtil') === 'diaUtil' ? `${U.num(c.vencimentoDiaUtil) || 5}º dia útil do mês seguinte` : `${c.prazoPadrao || '—'} dias após a compra`; },
+  /** Reduz a foto no aparelho (até 480px, JPEG) antes de enviar. */
+  fotoReduzida(file) {
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const m = 480, k = Math.min(1, m / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        res({ mime: 'image/jpeg', base64: c.toDataURL('image/jpeg', 0.78).split(',')[1] });
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('foto')); };
+      img.src = url;
+    });
+  },
   estoqueAtivo() { return false; }, // sistema só de fiados: sem controle de estoque
   fmtPhone(s) {
     const d = U.digits(s).replace(/^55(?=\d{10,11}$)/, '');
@@ -406,7 +423,56 @@ const Printer = {
       <div class="a4-foot">Gerado em ${U.fmtDateTime(U.localIso())} por ${U.esc(Store.usuarioNome(Auth.user() && Auth.user().email))} — ${U.esc(e.fantasia || e.nome || '')}</div></div>`;
   },
   /** Impressão térmica (cupom) */
-  cupom(html) { this._page(`size: ${this.largura()}mm auto; margin: 0;`); this._print(this.cupomWrap(html)); },
+  cupom(html, opts = {}) {
+    if ((opts.modo || Store.config.impressoraModo) === 'rawbt') return this.rawbt(html, opts.largura);
+    this._page(`size: ${this.largura()}mm auto; margin: 0;`); this._print(this.cupomWrap(html));
+  },
+
+  /* ---- Impressão direta via app RawBT (Android): o cupom vira imagem ESC/POS (acentos e layout iguais ao da tela) ---- */
+  async rawbt(html, largura) {
+    const lg = String(largura || this.largura()) === '58' ? 58 : 80;
+    const dots = lg === 58 ? 384 : 576; // área útil: 48 mm / 72 mm a 203 dpi
+    const box = document.createElement('div');
+    box.style.cssText = 'position:fixed;left:-10000px;top:0;background:#fff';
+    box.innerHTML = `<div class="cupom raster r${lg}">${html}</div>`;
+    document.body.appendChild(box);
+    try {
+      if (!window.html2canvas) {
+        await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js'; s.onload = res; s.onerror = () => rej(new Error('Sem internet para preparar a impressão.')); document.head.appendChild(s); });
+      }
+      await this._waitImgs(box);
+      const el = box.firstElementChild;
+      const canvas = await html2canvas(el, { backgroundColor: '#ffffff', scale: dots / el.offsetWidth, logging: false, useCORS: true });
+      const b64 = this.escpos(canvas, dots);
+      window.location.href = `intent:base64,${b64}#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;`;
+    } catch (e) {
+      UI.toast((e && e.message) || 'Falha ao imprimir.', 'err');
+    } finally { box.remove(); }
+  },
+  escpos(canvas, dots) {
+    const w = dots, h = canvas.height, bpr = w / 8;
+    const src = canvas.getContext('2d').getImageData(0, 0, Math.min(w, canvas.width), h);
+    const sw = src.width, px = src.data;
+    const out = [0x1b, 0x40];
+    for (let y0 = 0; y0 < h; y0 += 255) {
+      const rows = Math.min(255, h - y0);
+      out.push(0x1d, 0x76, 0x30, 0, bpr & 255, bpr >> 8, rows & 255, rows >> 8);
+      for (let y = y0; y < y0 + rows; y++) {
+        for (let xb = 0; xb < bpr; xb++) {
+          let byte = 0;
+          for (let b = 0; b < 8; b++) {
+            const x = xb * 8 + b;
+            if (x < sw) { const i = (y * sw + x) * 4; if (px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114 < 150) byte |= 0x80 >> b; }
+          }
+          out.push(byte);
+        }
+      }
+    }
+    out.push(0x1b, 0x64, 4, 0x1d, 0x56, 0x42, 0); // avança e corta
+    let bin = '';
+    for (let i = 0; i < out.length; i += 0x8000) bin += String.fromCharCode.apply(null, out.slice(i, i + 0x8000));
+    return btoa(bin);
+  },
   /** Impressão A4 */
   a4(titulo, html, subtitulo = '') { this._page('size: A4; margin: 12mm;'); this._print(this.a4Wrap(titulo, html, subtitulo)); },
 
@@ -838,6 +904,7 @@ const Estoque = {
       const l = Store.data.Produtos.filter((p) => this.match(p.nome)).sort((a, b) => (U.isTrue(b.ativo) - U.isTrue(a.ativo)) || String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
       const el = U.$('[data-t]', view);
       el.innerHTML = l.length ? l.map((p) => `<div class="list-item ${U.isTrue(p.ativo) ? '' : 'muted'}" data-ed="${U.esc(p.id)}">
+          <div class="li-thumb">${p.foto ? `<img src="${U.esc(p.foto)}" alt="" loading="lazy">` : UI.icon('package')}</div>
           <div class="li-main"><div class="li-title">${U.esc(p.nome)} ${U.isTrue(p.ativo) ? '' : UI.badge('inativo')}</div></div>
           <div class="li-end"><b>${U.money(p.preco)}</b></div>${UI.icon('chevron')}</div>`).join('') : UI.empty('package', 'Nenhum produto', 'Toque em “Novo produto”.');
       U.$$('[data-ed]', el).forEach((x) => x.addEventListener('click', () => this.produtoSimples(this.produto(x.dataset.ed))));
@@ -848,12 +915,27 @@ const Estoque = {
   },
 
   async produtoSimples(p) {
+    let foto = null, semFoto = false;
     const novo = !p;
     const ativo = p ? U.isTrue(p.ativo) : true;
     const r = await UI.modal({
       title: novo ? 'Novo produto' : 'Editar produto', icon: 'tag',
       body: `${UI.field('Nome do produto', 'nome', p ? p.nome : '', 'required maxlength="80" autocomplete="off"')}
-        ${UI.field('Preço de venda (R$)', 'preco', p ? U.num(p.preco).toFixed(2) : '', 'type="number" step="0.01" min="0.01" inputmode="decimal"')}`,
+        ${UI.field('Preço de venda (R$)', 'preco', p ? U.num(p.preco).toFixed(2) : '', 'type="number" step="0.01" min="0.01" inputmode="decimal"')}
+        <div class="field"><span>Foto (opcional)</span><div class="foto-edit">
+          <div class="foto-prev" data-prev>${p && p.foto ? `<img src="${U.esc(p.foto)}" alt="">` : UI.icon('package', 'lg')}</div>
+          <div class="row"><label class="btn btn-soft">${UI.icon('plus')}${p && p.foto ? 'Trocar foto' : 'Adicionar foto'}<input type="file" accept="image/*" data-foto hidden></label>
+          ${p && p.foto ? `<button type="button" class="btn btn-ghost" data-semfoto>${UI.icon('x')}Remover</button>` : ''}</div></div></div>`,
+      onOpen: (el) => {
+        const prev = el.querySelector('[data-prev]');
+        el.querySelector('[data-foto]').addEventListener('change', async (ev) => {
+          const f = ev.target.files[0]; if (!f) return;
+          try { foto = await U.fotoReduzida(f); semFoto = false; prev.innerHTML = `<img src="data:${foto.mime};base64,${foto.base64}" alt="">`; }
+          catch (e) { UI.toast('Não foi possível ler a foto.', 'err'); }
+        });
+        const rm = el.querySelector('[data-semfoto]');
+        if (rm) rm.addEventListener('click', () => { semFoto = true; foto = null; prev.innerHTML = UI.icon('package', 'lg'); });
+      },
       actions: [...(!novo ? [{ label: ativo ? 'Desativar' : 'Reativar', value: 'toggle', cls: 'btn-ghost' }] : []), { label: 'Cancelar', value: null }, { label: 'Salvar', value: 'ok', cls: 'btn-primary' }],
       validate(el, v) {
         if (v === 'toggle') return '';
@@ -863,8 +945,8 @@ const Estoque = {
     });
     if (!r) return;
     const nAtivo = r.value === 'toggle' ? !ativo : ativo;
-    const j = await Ops.run('salvarProduto', { produto: { id: p && p.id, tipo: 'revenda', nome: r.data.nome || p.nome, preco: r.data.preco || p.preco, categoria: '', custo: 0, estoqueMin: 0, ativo: nAtivo } },
-      { ok: r.value === 'toggle' ? (nAtivo ? 'Produto reativado.' : 'Produto desativado.') : 'Produto salvo.' });
+    const j = await Ops.run('salvarProduto', { produto: { id: p && p.id, tipo: 'revenda', nome: r.data.nome || p.nome, preco: r.data.preco || p.preco, categoria: '', custo: 0, estoqueMin: 0, ativo: nAtivo, foto, removerFoto: semFoto } },
+      { loading: foto ? 'Enviando foto…' : undefined, ok: r.value === 'toggle' ? (nAtivo ? 'Produto reativado.' : 'Produto desativado.') : 'Produto salvo.' });
     if (j) this.renderSimples(this.view);
   },
 
@@ -1102,7 +1184,9 @@ const Config = {
           ${UI.field('Chave PIX', 'pixChave', e.pixChave, 'maxlength="80"', 'CPF/CNPJ só números, e-mail, celular com +55 ou chave aleatória')}
           <div class="grid2">${UI.field('Nome do recebedor', 'pixNome', e.pixNome, 'maxlength="25"')}${UI.field('Cidade do recebedor', 'pixCidade', e.pixCidade, 'maxlength="15"')}</div>
           <h3 class="mt mb">Cupom</h3>
-          <div class="grid2">${UI.select('Largura da bobina', 'cupomLargura', [['58', '58 mm'], ['80', '80 mm']], e.cupomLargura)}${UI.field('Mensagem no rodapé', 'mensagemCupom', e.mensagemCupom, 'maxlength="120"')}</div>
+          <div class="grid2">${UI.select('Largura da bobina', 'cupomLargura', [['58', '58 mm'], ['80', '80 mm (Knup KP-IM609)']], e.cupomLargura)}${UI.field('Mensagem no rodapé', 'mensagemCupom', e.mensagemCupom, 'maxlength="120"')}</div>
+          ${UI.select('Como imprimir', 'impressoraModo', [['rawbt', 'Direto pelo app RawBT (celular/tablet Android, rede ou USB)'], ['navegador', 'Pela janela de impressão (computador com a impressora instalada)']], e.impressoraModo || 'navegador')}
+          <p class="xs muted">RawBT: imprime na hora, sem janela de confirmação. Veja o passo a passo enviado pelo suporte.</p>
           <div class="row"><button class="btn btn-primary" type="submit">${UI.icon('check')}Salvar</button><button class="btn" type="button" data-test>${UI.icon('printer')}Testar impressão</button></div>
         </div></form>
         <div>
@@ -1128,7 +1212,7 @@ const Config = {
       if (d.pixChave) { try { PaymentService.Pix.payload({ chave: d.pixChave, nome: d.pixNome || d.nome, cidade: d.pixCidade || d.cidade, valor: 1 }); } catch (x) { return UI.toast(x.message, 'err'); } }
       this.salvar(d, 'Dados da empresa salvos.');
     });
-    U.$('[data-test]', el).addEventListener('click', () => Printer.cupom(Printer.header() + '<div class="c-center c-bold">TESTE DE IMPRESSÃO</div>' + Printer.row('Bobina', Store.config.cupomLargura + ' mm') + '<div class="c-sep"></div><div class="c-center">1234567890ABCDEFGHIJ</div>' + Printer.footer()));
+    U.$('[data-test]', el).addEventListener('click', () => { const fm = U.$('[data-f]', el); Printer.cupom(Printer.header() + '<div class="c-center c-bold">TESTE DE IMPRESSÃO</div>' + Printer.row('Bobina', fm.cupomLargura.value + ' mm') + '<div class="c-sep"></div><div class="c-center">1234567890ABCDEFGHIJ</div>' + Printer.footer(), { modo: fm.impressoraModo.value, largura: fm.cupomLargura.value }); });
     U.$('[data-logo]', el).addEventListener('change', async (ev) => {
       const f = ev.target.files[0];
       if (!f) return;

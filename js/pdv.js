@@ -69,8 +69,9 @@ const Pdv = {
     el.innerHTML = list.map((p) => {
       const q = qtdNoCarrinho(p.id);
       const baixo = p.tipo === 'revenda' && U.num(p.estoque) <= U.num(p.estoqueMin);
-      return `<button class="product" data-id="${U.esc(p.id)}">
+      return `<button class="product${p.foto ? ' has-foto' : ''}" data-id="${U.esc(p.id)}">
         ${q ? `<span class="p-qty">${U.qty(q)}</span>` : ''}
+        ${p.foto ? `<span class="p-foto"><img src="${U.esc(p.foto)}" alt="" loading="lazy"></span>` : ''}
         ${p.categoria && U.estoqueAtivo() ? `<span class="p-cat">${U.esc(p.categoria)}</span>` : ''}
         <span class="p-name">${U.esc(p.nome)}</span>
         <span class="p-foot"><span class="p-price">${U.money(p.preco)}${p.unidade === 'kg' ? '<small class="muted">/kg</small>' : ''}</span>
