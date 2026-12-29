@@ -1570,7 +1570,7 @@ const Teclado = {
     return /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? 'auto' : 'sempre';
   },
   setModo(m) { try { localStorage.setItem('pdv_teclado', m); } catch (e) { /* sem storage */ } },
-  SEL_NUM: 'input[type=number], input[inputmode=decimal], input[inputmode=numeric], input[type=tel]',
+  SEL_NUM: 'input[type=number], input[inputmode=decimal], input[inputmode=numeric], input[data-im=decimal], input[data-im=numeric], input[type=tel]',
   SEL_TXT: 'input[type=text], input[type=search], input[type=email], input[type=password], input:not([type]), textarea',
   init() {
     document.addEventListener('pointerdown', (e) => {
@@ -1581,9 +1581,21 @@ const Teclado = {
       const campo = t && t.matches && !t.readOnly && !t.disabled && (t.matches(this.SEL_NUM) ? 'num' : t.matches(this.SEL_TXT) ? 'txt' : '');
       if (campo && m !== 'nunca' && (m === 'sempre' || (toque && campo === 'num'))) { // no celular, texto usa o teclado do próprio aparelho
         if (toque) e.preventDefault(); // evita o teclado do Windows por cima
+        // a tela se reorganiza quando o teclado abre: o "clique" que vem logo depois cairia em outro
+        // elemento (ex.: um cliente da lista) — então ignoramos esse clique.
+        const engole = (ev) => { if (ev.target !== t) { ev.preventDefault(); ev.stopPropagation(); } document.removeEventListener('click', engole, true); };
+        document.addEventListener('click', engole, true);
+        setTimeout(() => document.removeEventListener('click', engole, true), 700);
         this.abrir(t, campo);
         if (!toque) setTimeout(() => t.focus(), 0);
-      } else if (this.input) this.fechar();
+      } else if (this.input) {
+        // fecha só depois do clique, para a tela não se mexer embaixo do dedo
+        let feito = false; const alvo = this.input;
+        const fim = () => { if (feito) return; feito = true; document.removeEventListener('click', aoClicar, true); setTimeout(() => { if (this.input === alvo) this.fechar(); }, 0); };
+        const aoClicar = () => fim();
+        document.addEventListener('click', aoClicar, true);
+        setTimeout(fim, 600);
+      }
     }, true);
   },
   montar() {
@@ -1615,16 +1627,19 @@ const Teclado = {
   abrir(inp, tipo) {
     if (!this.el) this.montar();
     if (this.input && this.input !== inp) this.input.classList.remove('tk-alvo');
-    this.input = inp; this.tipo = tipo; this.novo = tipo === 'num'; this.maius = tipo === 'txt' && !inp.value && inp.type === 'text' && !/usu|user|login|email/i.test(inp.name || inp.id || '');
+    this.input = inp; this.tipo = tipo; this.novo = tipo === 'num'; this.buf = String(inp.value || '').replace('.', ','); this.maius = tipo === 'txt' && !inp.value && inp.type === 'text' && !/usu|user|login|email/i.test(inp.name || inp.id || '');
     inp.classList.add('tk-alvo');
     this.desenhar();
+    // não deixa o teclado do Windows abrir por cima do nosso
+    if (!inp.hasAttribute('data-im')) { inp.setAttribute('data-im', inp.getAttribute('inputmode') || ''); inp.setAttribute('inputmode', 'none'); }
     this.el.classList.add('on');
     document.body.classList.add('tk-open');
-    setTimeout(() => inp.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50);
+    document.documentElement.style.setProperty('--tk-h', this.el.offsetHeight + 'px');
+    setTimeout(() => inp.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 50);
   },
   mostrar() {
     const v = this.input.value;
-    this.el.querySelector('[data-tk-val]').textContent = this.tipo === 'num' && this.input.type !== 'tel' ? (v ? String(v).replace('.', ',') : '0') : this.input.type === 'password' ? '•'.repeat(v.length) || ' ' : (v || ' ');
+    this.el.querySelector('[data-tk-val]').textContent = this.tipo === 'num' && this.input.type !== 'tel' ? (this.buf || '0') : this.input.type === 'password' ? '•'.repeat(v.length) || ' ' : (v || ' ');
   },
   tecla(k) {
     const i = this.input;
@@ -1632,7 +1647,7 @@ const Teclado = {
     if (k === 'OK') return this.fechar();
     let v = String(i.value || '');
     if (this.tipo === 'num' && i.type !== 'tel') {
-      let buf = v.replace('.', ',');
+      let buf = this.buf; // guardado à parte: campo numérico não aceita "20," no meio da digitação
       if (k === 'C') buf = '';
       else if (k === '⌫') buf = this.novo ? '' : buf.slice(0, -1);
       else {
@@ -1642,7 +1657,8 @@ const Teclado = {
         if (buf.replace(',', '').length >= 9) return;
         buf += k;
       }
-      v = buf.replace(',', '.');
+      this.buf = buf;
+      v = buf.replace(',', '.').replace(/\.$/, '');
     } else {
       if (k === '⇧') { this.maius = !this.maius; return this.desenhar(); }
       if (k === 'C') v = '';
@@ -1659,6 +1675,7 @@ const Teclado = {
     if (!this.input) return;
     const i = this.input; this.input = null;
     i.classList.remove('tk-alvo');
+    if (i.hasAttribute('data-im')) { const im = i.getAttribute('data-im'); if (im) i.setAttribute('inputmode', im); else i.removeAttribute('inputmode'); i.removeAttribute('data-im'); }
     i.dispatchEvent(new Event('change', { bubbles: true }));
     this.el.classList.remove('on');
     document.body.classList.remove('tk-open');
