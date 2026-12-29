@@ -308,8 +308,17 @@ const Pdv = {
     UI.toast(`${fiado ? 'Fiado lançado' : 'Venda concluída'}: ${U.money(venda.total)}${troco}${querWa ? ' · abrindo WhatsApp' : auto ? ' · WhatsApp enviado automaticamente' : ''}${querPr ? ' · imprimindo' : ''}`);
     if (querWa) {
       const app = U.abrirWa(c.telefone, this.textoWhats(venda, itens));
-      if (querPr && app) setTimeout(imprimir, 400);
-      else if (querPr) {
+      if (querPr && app) {
+        // imprime só quando a tela do sistema voltar a ficar na frente (imprimir com o WhatsApp
+        // na frente deixava a tela branca ao voltar, principalmente em tela cheia/F11)
+        let saiu = false, feito = false;
+        const go = () => { if (feito) return; feito = true; window.removeEventListener('blur', onBlur); window.removeEventListener('focus', onFocus); setTimeout(imprimir, 500); };
+        const onBlur = () => { saiu = true; };
+        const onFocus = () => { if (saiu) go(); };
+        window.addEventListener('blur', onBlur);
+        window.addEventListener('focus', onFocus);
+        setTimeout(() => { if (!saiu) go(); }, 2500); // o WhatsApp não abriu: imprime mesmo assim
+      } else if (querPr) {
         let feito = false;
         const go = () => { if (feito) return; feito = true; document.removeEventListener('visibilitychange', vis); setTimeout(imprimir, 350); };
         const vis = () => { if (document.visibilityState === 'visible') go(); };
