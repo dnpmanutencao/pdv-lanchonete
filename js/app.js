@@ -426,6 +426,7 @@ const Printer = {
   cupom(html, opts = {}) {
     if ((opts.modo || Store.config.impressoraModo) === 'rawbt') return this.rawbt(html, opts.largura);
     const lg = String(opts.largura || this.largura()) === '58' ? '58' : '80';
+    if (Store.config.impressoraModo !== 'texto') return this.cupomImagem(html, lg);
     const area = U.$('#print-area');
     area.innerHTML = `<div class="cupom w${lg}">${html}<div class="c-feed"></div></div>`;
     this._waitImgs(area).then(() => {
@@ -438,10 +439,23 @@ const Printer = {
     });
   },
 
-  /* ---- Impressão direta via app RawBT (Android): o cupom vira imagem ESC/POS (acentos e layout iguais ao da tela) ---- */
-  async rawbt(html, largura) {
-    const lg = String(largura || this.largura()) === '58' ? 58 : 80;
-    const dots = lg === 58 ? 384 : 576; // área útil: 48 mm / 72 mm a 203 dpi
+  /** Cupom impresso como imagem: funciona com qualquer driver térmico (evita a troca de fontes do driver, que sai em branco). */
+  async cupomImagem(html, lg) {
+    try {
+      const canvas = await this.cupomCanvas(html, lg);
+      const mmW = lg === '58' ? 48 : 72;
+      const mmH = Math.ceil(canvas.height * mmW / canvas.width);
+      const area = U.$('#print-area');
+      area.innerHTML = `<img class="cupom-img" src="${canvas.toDataURL('image/png')}" style="width:${mmW}mm;height:${mmH}mm" alt="">`;
+      await this._waitImgs(area);
+      this._page(`size: ${lg}mm ${mmH + 8}mm; margin: 0;`);
+      setTimeout(() => window.print(), 80);
+    } catch (e) {
+      UI.toast((e && e.message) || 'Falha ao preparar a impressão.', 'err');
+    }
+  },
+  async cupomCanvas(html, lg) {
+    const dots = lg === '58' ? 384 : 576;
     const box = document.createElement('div');
     box.style.cssText = 'position:fixed;left:-10000px;top:0;background:#fff';
     box.innerHTML = `<div class="cupom raster r${lg}">${html}</div>`;
@@ -452,12 +466,26 @@ const Printer = {
       }
       await this._waitImgs(box);
       const el = box.firstElementChild;
-      const canvas = await html2canvas(el, { backgroundColor: '#ffffff', scale: dots / el.offsetWidth, logging: false, useCORS: true });
+      const c = await html2canvas(el, { backgroundColor: '#ffffff', scale: dots / el.offsetWidth, logging: false, useCORS: true });
+      // preto e branco puro (térmica não imprime cinza)
+      const g = c.getContext('2d'), d = g.getImageData(0, 0, c.width, c.height), px = d.data;
+      for (let i = 0; i < px.length; i += 4) { const v = px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114 < 160 ? 0 : 255; px[i] = px[i + 1] = px[i + 2] = v; px[i + 3] = 255; }
+      g.putImageData(d, 0, 0);
+      return c;
+    } finally { box.remove(); }
+  },
+
+  /* ---- Impressão direta via app RawBT (Android): o cupom vira imagem ESC/POS (acentos e layout iguais ao da tela) ---- */
+  async rawbt(html, largura) {
+    const lg = String(largura || this.largura()) === '58' ? 58 : 80;
+    const dots = lg === 58 ? 384 : 576; // área útil: 48 mm / 72 mm a 203 dpi
+    try {
+      const canvas = await this.cupomCanvas(html, String(lg));
       const b64 = this.escpos(canvas, dots);
       window.location.href = `intent:base64,${b64}#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;`;
     } catch (e) {
       UI.toast((e && e.message) || 'Falha ao imprimir.', 'err');
-    } finally { box.remove(); }
+    }
   },
   escpos(canvas, dots) {
     const w = dots, h = canvas.height, bpr = w / 8;
@@ -1538,8 +1566,8 @@ const Teclado = {
   modo() {
     let m = null; try { m = localStorage.getItem('pdv_teclado'); } catch (e) { /* sem storage */ }
     if (m) return m;
-    // computador com tela touch (não celular): liga sozinho
-    return navigator.maxTouchPoints > 0 && !/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? 'sempre' : 'auto';
+        // computador (não celular/tablet): liga sozinho — monitores touch muitas vezes se apresentam como mouse
+    return /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? 'auto' : 'sempre';
   },
   setModo(m) { try { localStorage.setItem('pdv_teclado', m); } catch (e) { /* sem storage */ } },
   SEL_NUM: 'input[type=number], input[inputmode=decimal], input[inputmode=numeric], input[type=tel]',

@@ -487,7 +487,7 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--brand); }
 .li-thumb { width: 44px; height: 44px; border-radius: 10px; background: var(--surface-2); display: grid; place-items: center; overflow: hidden; flex: none; color: var(--muted); }
 .li-thumb img { width: 100%; height: 100%; object-fit: cover; }
 
-.cupom.raster { padding: 0 2px; font-size: 13px; line-height: 1.3; font-weight: 600; }
+.cupom.raster { padding: 0 2px; font-size: 14px; line-height: 1.3; font-weight: 600; }
 .cupom.raster.r80 { width: 384px; }
 .cupom.raster.r58 { width: 288px; font-size: 12px; }
 
@@ -529,3 +529,5 @@ input.tk-alvo { outline: 3px solid var(--brand); outline-offset: 1px; }
 .tk-open .login { grid-template-columns: 1fr; }
 .tk-open .modal-b { padding-bottom: 440px; }
 .tk-open #view, .tk-open .view { padding-bottom: 440px; }
+
+@media print { #print-area .cupom-img { display: block; margin: 0 auto; image-rendering: pixelated; } }

@@ -5,7 +5,7 @@
  * ========================================================================= */
 window.APP_CONFIG = {
   APP_NAME: 'PDV + Fiados',
-  VERSION: '2.5.2',
+  VERSION: '2.5.3',
 
   /* Clientes (um servidor Apps Script por estabelecimento, na conta do suporte).
    * Link do cliente: https://…/pdv-lanchonete/?c=CODIGO  (fica salvo no aparelho).
