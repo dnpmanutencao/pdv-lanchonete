@@ -307,13 +307,14 @@ const Pdv = {
     const troco = !fiado && U.num(venda.troco) > 0 ? ` · troco ${U.money(venda.troco)}` : '';
     UI.toast(`${fiado ? 'Fiado lançado' : 'Venda concluída'}: ${U.money(venda.total)}${troco}${querWa ? ' · abrindo WhatsApp' : auto ? ' · WhatsApp enviado automaticamente' : ''}${querPr ? ' · imprimindo' : ''}`);
     if (querWa) {
-      const w = window.open(U.waLink(c.telefone, this.textoWhats(venda, itens)), '_blank');
-      if (querPr) {
+      const app = U.abrirWa(c.telefone, this.textoWhats(venda, itens));
+      if (querPr && app) setTimeout(imprimir, 400);
+      else if (querPr) {
         let feito = false;
         const go = () => { if (feito) return; feito = true; document.removeEventListener('visibilitychange', vis); setTimeout(imprimir, 350); };
         const vis = () => { if (document.visibilityState === 'visible') go(); };
         document.addEventListener('visibilitychange', vis);
-        setTimeout(() => { if (!w || document.visibilityState === 'visible') go(); }, 2500);
+        setTimeout(() => { if (document.visibilityState === 'visible') go(); }, 2500);
       }
     } else if (querPr) imprimir();
   },
@@ -452,6 +453,6 @@ const Pdv = {
       fone = r.data.fone;
     }
     const t = this.textoWhats(venda, itens);
-    window.open(U.waLink(fone, t), '_blank', 'noopener');
+    U.abrirWa(fone, t);
   }
 };

@@ -103,6 +103,22 @@ const U = {
     if (d && d.length <= 11) d = '55' + d;
     return `https://wa.me/${d}?text=${encodeURIComponent(text)}`;
   },
+  /** Onde abrir o WhatsApp neste aparelho: 'app' (aplicativo do computador, direto) ou 'web'. */
+  waDestino() {
+    let m = null; try { m = localStorage.getItem('pdv_wa_destino'); } catch (e) { /* sem storage */ }
+    return m || (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? 'web' : 'app');
+  },
+  /** Abre a conversa com o texto pronto. Retorna true se foi para o aplicativo do computador. */
+  abrirWa(phone, text) {
+    let d = U.digits(phone);
+    if (d && d.length <= 11) d = '55' + d;
+    if (U.waDestino() === 'app') {
+      window.location.href = `whatsapp://send?phone=${d}&text=${encodeURIComponent(text)}`;
+      return true;
+    }
+    window.open(U.waLink(phone, text), '_blank', 'noopener');
+    return false;
+  },
   async copy(text) {
     try { await navigator.clipboard.writeText(text); UI.toast('Copiado.'); }
     catch (e) { const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); UI.toast('Copiado.'); }
@@ -1338,6 +1354,8 @@ const Config = {
         <p class="small text-2">Como o comprovante vai para o cliente depois de confirmar a venda:</p>
         ${UI.select('Modo de envio', 'waModo', [['api', 'Automático — envia sozinho (API oficial)'], ['manual', 'Normal — abre o WhatsApp pronto, você toca em enviar'], ['off', 'Não enviar']], modo)}
         <p class="xs muted">Em qualquer modo, o botão “WhatsApp” na ficha do cliente continua abrindo o WhatsApp normal para reenviar.</p>
+        <label class="field"><span>Neste computador, abrir o WhatsApp no</span><select class="input" data-wad>
+          <option value="app">Aplicativo do WhatsApp (direto)</option><option value="web">WhatsApp Web (navegador)</option></select></label>
         <button class="btn btn-primary" type="submit">${UI.icon('check')}Salvar modo</button>
       </div></form>
       <div class="card"><div class="card-h"><h3>${UI.icon('info')} Custos</h3></div><div class="card-b small">
@@ -1354,6 +1372,8 @@ const Config = {
         <button class="btn" type="button" data-tst>${UI.icon('whatsapp')}Enviar teste</button></div>
       </div></form></div>`;
     U.$('[data-m]', el).addEventListener('submit', (ev) => { ev.preventDefault(); this.salvar({ waModo: UI.formValues(ev.target).waModo, autoWhatsapp: 'true' }, 'Modo de envio salvo.'); });
+    const wad = U.$('[data-wad]', el); wad.value = U.waDestino();
+    wad.addEventListener('change', () => { try { localStorage.setItem('pdv_wa_destino', wad.value); } catch (e) { /* sem storage */ } UI.toast('WhatsApp vai abrir no ' + (wad.value === 'app' ? 'aplicativo.' : 'WhatsApp Web.')); });
     const st = U.$('[data-st]', el), f = U.$('[data-api]', el);
     const nomes = { APPROVED: ['modelo aprovado', 'success'], PENDING: ['modelo em análise', 'warning'], REJECTED: ['modelo recusado', 'danger'], NAO_CRIADO: ['falta criar o modelo', 'warning'] };
     const carregar = async () => {

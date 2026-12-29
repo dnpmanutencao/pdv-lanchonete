@@ -446,7 +446,7 @@ const Fiados = {
       ],
       onAction: (v) => {
         if (v === 'p') this.imprimirRecibo(pg, c);
-        if (v === 'w') window.open(U.waLink(c.telefone, this.textoRecibo(pg, c)), '_blank', 'noopener');
+        if (v === 'w') U.abrirWa(c.telefone, this.textoRecibo(pg, c));
       }
     });
   },
@@ -492,7 +492,7 @@ const Fiados = {
     });
     if (!r) return;
     const { de: d1, ate: d2 } = r.data;
-    if (r.value === 'w') window.open(U.waLink(c.telefone, this.textoExtrato(c, d1, d2)), '_blank', 'noopener');
+    if (r.value === 'w') U.abrirWa(c.telefone, this.textoExtrato(c, d1, d2));
     if (r.value === 'c') this.extratoCupom(c, d1, d2);
     if (r.value === 'a') this.extratoA4(c, d1, d2);
   },
@@ -566,6 +566,6 @@ const Fiados = {
       try { t += `\n\nPIX Copia e Cola:\n${PaymentService.Pix.fromEmpresa(r.saldo, 'COB' + c.id)}`; } catch (e) { /* sem chave válida */ }
     }
     t += '\n\nQualquer dúvida, é só chamar. Obrigado!';
-    window.open(U.waLink(c.telefone, t), '_blank', 'noopener');
+    U.abrirWa(c.telefone, t);
   }
 };
