@@ -506,3 +506,26 @@ input.tk-alvo { outline: 3px solid var(--brand); outline-offset: 1px; }
 .tk-grid .tk-sec { font-size: 1.05rem; }
 .tk-grid .tk-ok { font-size: 1.2rem; }
 .tk-grid .tk-ok { grid-column: span 2; background: var(--brand); color: #fff; border-color: var(--brand); }
+
+/* cupom impresso: tudo preto e mais forte (impressora térmica não imprime cinza) */
+@media print {
+  .cupom, .cupom * { color: #000 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .cupom { font-weight: 600; }
+  .cupom .c-sep { border-color: #000 !important; }
+}
+.tk-open .modal-b { padding-bottom: 360px; }
+.teclado.tk-txt { width: min(860px, 100vw); }
+.tk-rows { display: flex; flex-direction: column; gap: .4rem; }
+.tk-row { display: flex; gap: .35rem; justify-content: center; }
+.tk-row button { flex: 1; min-width: 0; height: 52px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); font-family: inherit; font-weight: 600; font-size: 1.25rem; color: var(--text); cursor: pointer; }
+.tk-row button:active { filter: brightness(.9); }
+.tk-row .tk-sec { flex: 1.4; font-size: 1rem; }
+.tk-row .tk-on { background: var(--brand); color: #fff; }
+.tk-row .tk-space { flex: 4; font-size: .95rem; }
+.tk-row .tk-ok { flex: 2; background: var(--brand); color: #fff; border-color: var(--brand); }
+.tk-ac button { height: 44px; font-size: 1.1rem; }
+.tk-open .login-form { align-items: flex-start; padding-top: 1.2rem; }
+.tk-open .login-hero { display: none; }
+.tk-open .login { grid-template-columns: 1fr; }
+.tk-open .modal-b { padding-bottom: 440px; }
+.tk-open #view, .tk-open .view { padding-bottom: 440px; }

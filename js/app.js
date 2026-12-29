@@ -425,7 +425,17 @@ const Printer = {
   /** Impressão térmica (cupom) */
   cupom(html, opts = {}) {
     if ((opts.modo || Store.config.impressoraModo) === 'rawbt') return this.rawbt(html, opts.largura);
-    this._page(`size: ${this.largura()}mm auto; margin: 0;`); this._print(this.cupomWrap(html));
+    const lg = String(opts.largura || this.largura()) === '58' ? '58' : '80';
+    const area = U.$('#print-area');
+    area.innerHTML = `<div class="cupom w${lg}">${html}<div class="c-feed"></div></div>`;
+    this._waitImgs(area).then(() => {
+      // mede a altura real do cupom para a página ter exatamente esse tamanho (sem folha em branco)
+      area.style.cssText = 'display:block;position:fixed;left:-10000px;top:0';
+      const mm = Math.ceil(area.firstElementChild.getBoundingClientRect().height * 25.4 / 96) + 4;
+      area.style.cssText = '';
+      this._page(`size: ${lg}mm ${Math.max(mm, 40)}mm; margin: 0;`);
+      setTimeout(() => window.print(), 80);
+    });
   },
 
   /* ---- Impressão direta via app RawBT (Android): o cupom vira imagem ESC/POS (acentos e layout iguais ao da tela) ---- */
@@ -1187,6 +1197,8 @@ const Config = {
           <div class="grid2">${UI.select('Largura da bobina', 'cupomLargura', [['58', '58 mm'], ['80', '80 mm (Knup KP-IM609)']], e.cupomLargura)}${UI.field('Mensagem no rodapé', 'mensagemCupom', e.mensagemCupom, 'maxlength="120"')}</div>
           ${UI.select('Como imprimir', 'impressoraModo', [['rawbt', 'Direto pelo app RawBT (celular/tablet Android, rede ou USB)'], ['navegador', 'Pela janela de impressão (computador com a impressora instalada)']], e.impressoraModo || 'navegador')}
           <p class="xs muted">RawBT: imprime na hora, sem janela de confirmação. Veja o passo a passo enviado pelo suporte.</p>
+          <label class="field"><span>Teclado na tela (só neste computador)</span><select class="input" data-tk-modo>
+            <option value="auto">Automático — números ao tocar com o dedo</option><option value="sempre">Sempre — monitor touch (números e letras)</option><option value="nunca">Desligado</option></select></label>
           <div class="row"><button class="btn btn-primary" type="submit">${UI.icon('check')}Salvar</button><button class="btn" type="button" data-test>${UI.icon('printer')}Testar impressão</button></div>
         </div></form>
         <div>
@@ -1212,6 +1224,7 @@ const Config = {
       if (d.pixChave) { try { PaymentService.Pix.payload({ chave: d.pixChave, nome: d.pixNome || d.nome, cidade: d.pixCidade || d.cidade, valor: 1 }); } catch (x) { return UI.toast(x.message, 'err'); } }
       this.salvar(d, 'Dados da empresa salvos.');
     });
+    const tkm = U.$('[data-tk-modo]', el); tkm.value = Teclado.modo(); tkm.addEventListener('change', () => { Teclado.setModo(tkm.value); UI.toast('Teclado na tela: ' + tkm.options[tkm.selectedIndex].text.split(' —')[0] + '.'); });
     U.$('[data-test]', el).addEventListener('click', () => { const fm = U.$('[data-f]', el); Printer.cupom(Printer.header() + '<div class="c-center c-bold">TESTE DE IMPRESSÃO</div>' + Printer.row('Bobina', fm.cupomLargura.value + ' mm') + '<div class="c-sep"></div><div class="c-center">1234567890ABCDEFGHIJ</div>' + Printer.footer(), { modo: fm.impressoraModo.value, largura: fm.cupomLargura.value }); });
     U.$('[data-logo]', el).addEventListener('change', async (ev) => {
       const f = ev.target.files[0];
@@ -1516,56 +1529,102 @@ const Config = {
 };
 
 /* ------------------------------ Inicialização ------------------------------ */
-/* ===== Teclado numérico na tela (monitor touch) =====
-   Ao tocar com o dedo num campo de número, abre um teclado grande do próprio sistema.
-   Com mouse/teclado físico nada muda. */
+/* ===== Teclado na tela (monitor touch) =====
+   Modo por computador (Configurações › Empresa): 'auto' = abre ao tocar com o dedo;
+   'sempre' = abre ao tocar/clicar em qualquer campo (para telas touch que o Windows trata como mouse);
+   'nunca' = desligado. O teclado físico continua funcionando junto. */
 const Teclado = {
-  el: null, input: null, buf: '', novo: true,
+  el: null, input: null, novo: true, maius: false, tipo: 'num',
+  modo() {
+    let m = null; try { m = localStorage.getItem('pdv_teclado'); } catch (e) { /* sem storage */ }
+    if (m) return m;
+    // computador com tela touch (não celular): liga sozinho
+    return navigator.maxTouchPoints > 0 && !/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? 'sempre' : 'auto';
+  },
+  setModo(m) { try { localStorage.setItem('pdv_teclado', m); } catch (e) { /* sem storage */ } },
+  SEL_NUM: 'input[type=number], input[inputmode=decimal], input[inputmode=numeric], input[type=tel]',
+  SEL_TXT: 'input[type=text], input[type=search], input[type=email], input[type=password], input:not([type]), textarea',
   init() {
     document.addEventListener('pointerdown', (e) => {
       const t = e.target;
       if (this.el && this.el.contains(t)) return;
-      if (t && t.matches && t.matches('input[type=number], input[inputmode=decimal], input[inputmode=numeric]') && (e.pointerType === 'touch' || e.pointerType === 'pen')) {
-        e.preventDefault();
-        this.abrir(t);
+      const m = this.modo();
+      const toque = e.pointerType === 'touch' || e.pointerType === 'pen';
+      const campo = t && t.matches && !t.readOnly && !t.disabled && (t.matches(this.SEL_NUM) ? 'num' : t.matches(this.SEL_TXT) ? 'txt' : '');
+      if (campo && m !== 'nunca' && (m === 'sempre' || (toque && campo === 'num'))) { // no celular, texto usa o teclado do próprio aparelho
+        if (toque) e.preventDefault(); // evita o teclado do Windows por cima
+        this.abrir(t, campo);
+        if (!toque) setTimeout(() => t.focus(), 0);
       } else if (this.input) this.fechar();
     }, true);
   },
-  abrir(inp) {
-    if (!this.el) {
-      this.el = document.createElement('div');
-      this.el.className = 'teclado';
-      this.el.innerHTML = `<div class="tk-top"><span data-tk-label></span><b data-tk-val></b></div><div class="tk-grid">${
-        ['7', '8', '9', '4', '5', '6', '1', '2', '3', ',', '0', '⌫'].map((k) => `<button type="button" data-k="${k}">${k}</button>`).join('')
-      }<button type="button" data-k="C" class="tk-sec">Limpar</button><button type="button" data-k="OK" class="tk-ok">OK</button></div>`;
-      this.el.addEventListener('pointerdown', (e) => { e.preventDefault(); const b = e.target.closest('[data-k]'); if (b) this.tecla(b.dataset.k); });
-      document.body.appendChild(this.el);
-    }
-    this.input = inp; this.novo = true;
-    this.buf = String(inp.value || '').replace('.', ',');
-    const lab = inp.closest('label, .field');
-    this.el.querySelector('[data-tk-label]').textContent = lab && lab.querySelector('span') ? lab.querySelector('span').textContent : '';
-    document.querySelectorAll('.tk-alvo').forEach((x) => x.classList.remove('tk-alvo'));
-    inp.classList.add('tk-alvo');
-    this.mostrar();
-    this.el.classList.add('on');
+  montar() {
+    this.el = document.createElement('div');
+    this.el.className = 'teclado';
+    this.el.addEventListener('pointerdown', (e) => { e.preventDefault(); const b = e.target.closest('[data-k]'); if (b) this.tecla(b.dataset.k); });
+    document.body.appendChild(this.el);
   },
-  mostrar() { this.el.querySelector('[data-tk-val]').textContent = this.buf || '0'; },
+  desenhar() {
+    const b = (k, cls = '', txt = k) => `<button type="button" data-k="${U.esc(k)}" class="${cls}">${txt}</button>`;
+    const top = `<div class="tk-top"><span data-tk-label></span><b data-tk-val></b></div>`;
+    if (this.tipo === 'num') {
+      const tel = this.input.type === 'tel';
+      this.el.className = 'teclado tk-num' + (this.el.classList.contains('on') ? ' on' : '');
+      this.el.innerHTML = top + `<div class="tk-grid">${['7', '8', '9', '4', '5', '6', '1', '2', '3'].map((k) => b(k)).join('')}${tel ? b('(', '', '( )') : b(',')}${b('0')}${b('⌫')}${b('C', 'tk-sec', 'Limpar')}${b('OK', 'tk-ok', 'OK')}</div>`;
+    } else {
+      const M = (k) => (this.maius ? k.toUpperCase() : k);
+      const linhas = ['1234567890', 'qwertyuiop', 'asdfghjklç', 'zxcvbnm'];
+      this.el.className = 'teclado tk-txt' + (this.el.classList.contains('on') ? ' on' : '');
+      this.el.innerHTML = top + `<div class="tk-rows">
+        ${linhas.map((l, i) => `<div class="tk-row">${i === 3 ? b('⇧', 'tk-sec' + (this.maius ? ' tk-on' : ''), '⇧') : ''}${[...l].map((k) => b(M(k))).join('')}${i === 3 ? b('⌫', 'tk-sec') : ''}</div>`).join('')}
+        <div class="tk-row tk-ac">${[...'ãáâàéêíóõôú'].map((k) => b(M(k))).join('')}</div>
+        <div class="tk-row">${b('@')}${b('.')}${b('-')}${b(' ', 'tk-space', 'espaço')}${b('C', 'tk-sec', 'Limpar')}${b('OK', 'tk-ok', 'OK')}</div></div>`;
+    }
+    const lab = this.input.closest('label, .field');
+    this.el.querySelector('[data-tk-label]').textContent = lab && lab.querySelector('span') ? lab.querySelector('span').textContent : (this.input.placeholder || '');
+    this.mostrar();
+  },
+  abrir(inp, tipo) {
+    if (!this.el) this.montar();
+    if (this.input && this.input !== inp) this.input.classList.remove('tk-alvo');
+    this.input = inp; this.tipo = tipo; this.novo = tipo === 'num'; this.maius = tipo === 'txt' && !inp.value && inp.type === 'text' && !/usu|user|login|email/i.test(inp.name || inp.id || '');
+    inp.classList.add('tk-alvo');
+    this.desenhar();
+    this.el.classList.add('on');
+    document.body.classList.add('tk-open');
+    setTimeout(() => inp.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50);
+  },
+  mostrar() {
+    const v = this.input.value;
+    this.el.querySelector('[data-tk-val]').textContent = this.tipo === 'num' && this.input.type !== 'tel' ? (v ? String(v).replace('.', ',') : '0') : this.input.type === 'password' ? '•'.repeat(v.length) || ' ' : (v || ' ');
+  },
   tecla(k) {
-    if (!this.input) return;
+    const i = this.input;
+    if (!i) return;
     if (k === 'OK') return this.fechar();
-    if (k === 'C') this.buf = '';
-    else if (k === '⌫') this.buf = this.novo ? '' : this.buf.slice(0, -1);
-    else {
-      if (this.novo) this.buf = '';
-      if (k === ',') { if (this.buf.includes(',') || this.input.getAttribute('inputmode') === 'numeric') return; if (!this.buf) this.buf = '0'; }
-      else if (/,\d\d$/.test(this.buf)) return;
-      if (this.buf.replace(',', '').length >= 9) return;
-      this.buf += k;
+    let v = String(i.value || '');
+    if (this.tipo === 'num' && i.type !== 'tel') {
+      let buf = v.replace('.', ',');
+      if (k === 'C') buf = '';
+      else if (k === '⌫') buf = this.novo ? '' : buf.slice(0, -1);
+      else {
+        if (this.novo) buf = '';
+        if (k === ',') { if (buf.includes(',') || i.getAttribute('inputmode') === 'numeric') return; if (!buf) buf = '0'; }
+        else if (/,\d\d$/.test(buf)) return;
+        if (buf.replace(',', '').length >= 9) return;
+        buf += k;
+      }
+      v = buf.replace(',', '.');
+    } else {
+      if (k === '⇧') { this.maius = !this.maius; return this.desenhar(); }
+      if (k === 'C') v = '';
+      else if (k === '⌫') v = v.slice(0, -1);
+      else if (k === '(') v += v.includes('(') && !v.includes(')') ? ') ' : '(';
+      else { const max = i.maxLength > 0 ? i.maxLength : 999; if (v.length >= max) return; v += k; if (this.maius && /\p{L}/u.test(k)) { this.maius = false; this.desenhar(); } }
     }
     this.novo = false;
-    this.input.value = this.buf.replace(',', '.');
-    this.input.dispatchEvent(new Event('input', { bubbles: true }));
+    i.value = v;
+    i.dispatchEvent(new Event('input', { bubbles: true }));
     this.mostrar();
   },
   fechar() {
@@ -1574,6 +1633,7 @@ const Teclado = {
     i.classList.remove('tk-alvo');
     i.dispatchEvent(new Event('change', { bubbles: true }));
     this.el.classList.remove('on');
+    document.body.classList.remove('tk-open');
   }
 };
 
