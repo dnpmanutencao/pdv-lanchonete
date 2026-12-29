@@ -1516,7 +1516,69 @@ const Config = {
 };
 
 /* ------------------------------ Inicialização ------------------------------ */
+/* ===== Teclado numérico na tela (monitor touch) =====
+   Ao tocar com o dedo num campo de número, abre um teclado grande do próprio sistema.
+   Com mouse/teclado físico nada muda. */
+const Teclado = {
+  el: null, input: null, buf: '', novo: true,
+  init() {
+    document.addEventListener('pointerdown', (e) => {
+      const t = e.target;
+      if (this.el && this.el.contains(t)) return;
+      if (t && t.matches && t.matches('input[type=number], input[inputmode=decimal], input[inputmode=numeric]') && (e.pointerType === 'touch' || e.pointerType === 'pen')) {
+        e.preventDefault();
+        this.abrir(t);
+      } else if (this.input) this.fechar();
+    }, true);
+  },
+  abrir(inp) {
+    if (!this.el) {
+      this.el = document.createElement('div');
+      this.el.className = 'teclado';
+      this.el.innerHTML = `<div class="tk-top"><span data-tk-label></span><b data-tk-val></b></div><div class="tk-grid">${
+        ['7', '8', '9', '4', '5', '6', '1', '2', '3', ',', '0', '⌫'].map((k) => `<button type="button" data-k="${k}">${k}</button>`).join('')
+      }<button type="button" data-k="C" class="tk-sec">Limpar</button><button type="button" data-k="OK" class="tk-ok">OK</button></div>`;
+      this.el.addEventListener('pointerdown', (e) => { e.preventDefault(); const b = e.target.closest('[data-k]'); if (b) this.tecla(b.dataset.k); });
+      document.body.appendChild(this.el);
+    }
+    this.input = inp; this.novo = true;
+    this.buf = String(inp.value || '').replace('.', ',');
+    const lab = inp.closest('label, .field');
+    this.el.querySelector('[data-tk-label]').textContent = lab && lab.querySelector('span') ? lab.querySelector('span').textContent : '';
+    document.querySelectorAll('.tk-alvo').forEach((x) => x.classList.remove('tk-alvo'));
+    inp.classList.add('tk-alvo');
+    this.mostrar();
+    this.el.classList.add('on');
+  },
+  mostrar() { this.el.querySelector('[data-tk-val]').textContent = this.buf || '0'; },
+  tecla(k) {
+    if (!this.input) return;
+    if (k === 'OK') return this.fechar();
+    if (k === 'C') this.buf = '';
+    else if (k === '⌫') this.buf = this.novo ? '' : this.buf.slice(0, -1);
+    else {
+      if (this.novo) this.buf = '';
+      if (k === ',') { if (this.buf.includes(',') || this.input.getAttribute('inputmode') === 'numeric') return; if (!this.buf) this.buf = '0'; }
+      else if (/,\d\d$/.test(this.buf)) return;
+      if (this.buf.replace(',', '').length >= 9) return;
+      this.buf += k;
+    }
+    this.novo = false;
+    this.input.value = this.buf.replace(',', '.');
+    this.input.dispatchEvent(new Event('input', { bubbles: true }));
+    this.mostrar();
+  },
+  fechar() {
+    if (!this.input) return;
+    const i = this.input; this.input = null;
+    i.classList.remove('tk-alvo');
+    i.dispatchEvent(new Event('change', { bubbles: true }));
+    this.el.classList.remove('on');
+  }
+};
+
 function boot() {
+  Teclado.init();
   /* bibliotecas externas carregam em segundo plano (não travam a abertura) */
   const qr = document.createElement('script');
   qr.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';

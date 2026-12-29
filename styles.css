@@ -490,3 +490,19 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--brand); }
 .cupom.raster { padding: 0 2px; font-size: 13px; line-height: 1.3; font-weight: 600; }
 .cupom.raster.r80 { width: 384px; }
 .cupom.raster.r58 { width: 288px; font-size: 12px; }
+
+/* campos de número sem as setinhas (evita mudar o valor sem querer no touch) */
+input[type=number]::-webkit-outer-spin-button, input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+input[type=number] { -moz-appearance: textfield; appearance: textfield; }
+input.tk-alvo { outline: 3px solid var(--brand); outline-offset: 1px; }
+.teclado { position: fixed; left: 50%; bottom: 0; transform: translate(-50%, 110%); transition: transform .18s ease; z-index: 9999; width: min(420px, 100vw); background: var(--surface); border: 1px solid var(--line); border-bottom: 0; border-radius: 16px 16px 0 0; box-shadow: 0 -10px 40px rgba(0,0,0,.25); padding: .7rem .7rem max(.7rem, env(safe-area-inset-bottom)); touch-action: manipulation; user-select: none; }
+.teclado.on { transform: translate(-50%, 0); }
+.tk-top { display: flex; justify-content: space-between; align-items: baseline; padding: .2rem .4rem .6rem; }
+.tk-top span { font-size: .8rem; color: var(--text-2); }
+.tk-top b { font-size: 1.7rem; font-variant-numeric: tabular-nums; }
+.tk-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: .45rem; }
+.tk-grid button { height: 58px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); font-family: inherit; font-weight: 600; font-size: 1.5rem; line-height: 1; color: var(--text); cursor: pointer; }
+.tk-grid button:active { filter: brightness(.9); }
+.tk-grid .tk-sec { font-size: 1.05rem; }
+.tk-grid .tk-ok { font-size: 1.2rem; }
+.tk-grid .tk-ok { grid-column: span 2; background: var(--brand); color: #fff; border-color: var(--brand); }
