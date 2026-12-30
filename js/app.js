@@ -455,16 +455,24 @@ const Printer = {
     });
   },
 
-  /** Cupom impresso como imagem: funciona com qualquer driver térmico (evita a troca de fontes do driver, que sai em branco). */
+  /** Ajuste fino da impressora deste computador (largura útil e deslocamento, em mm). */
+  ajuste(lg) {
+    let j = {}; try { j = JSON.parse(localStorage.getItem('pdv_impressora') || '{}'); } catch (e) { /* padrão */ }
+    const util = U.num(j.util) || (String(lg) === '58' ? 48 : 72);
+    return { util: Math.min(80, Math.max(40, util)), esq: Math.min(10, Math.max(0, U.num(j.esq) || 0)) };
+  },
+    /** Cupom impresso como imagem: funciona com qualquer driver térmico (evita a troca de fontes do driver, que sai em branco). */
   async cupomImagem(html, lg) {
     try {
       const canvas = await this.cupomCanvas(html, lg);
-      const mmW = lg === '58' ? 48 : 72;
+      // página = área que a impressora realmente imprime (80 mm de papel → 72 mm úteis), conteúdo no topo à esquerda
+      const aj = Printer.ajuste(lg);
+      const mmW = aj.util - 1;
       const mmH = Math.ceil(canvas.height * mmW / canvas.width);
       const area = U.$('#print-area');
-      area.innerHTML = `<img class="cupom-img" src="${canvas.toDataURL('image/png')}" style="width:${mmW}mm;height:${mmH}mm" alt="">`;
+      area.innerHTML = `<img class="cupom-img" src="${canvas.toDataURL('image/png')}" style="width:${mmW}mm;height:${mmH}mm;margin-left:${aj.esq}mm" alt="">`;
       await this._waitImgs(area);
-      this._page(`size: ${lg}mm ${mmH + 8}mm; margin: 0;`);
+      this._page(`size: ${aj.util}mm ${mmH + 6}mm; margin: 0;`);
       setTimeout(() => window.print(), 80);
     } catch (e) {
       UI.toast((e && e.message) || 'Falha ao preparar a impressão.', 'err');
@@ -1241,6 +1249,9 @@ const Config = {
           <div class="grid2">${UI.select('Largura da bobina', 'cupomLargura', [['58', '58 mm'], ['80', '80 mm (Knup KP-IM609)']], e.cupomLargura)}${UI.field('Mensagem no rodapé', 'mensagemCupom', e.mensagemCupom, 'maxlength="120"')}</div>
           ${UI.select('Como imprimir', 'impressoraModo', [['rawbt', 'Direto pelo app RawBT (celular/tablet Android, rede ou USB)'], ['navegador', 'Pela janela de impressão (computador com a impressora instalada)']], e.impressoraModo || 'navegador')}
           <p class="xs muted">RawBT: imprime na hora, sem janela de confirmação. Veja o passo a passo enviado pelo suporte.</p>
+          <div class="grid2"><label class="field"><span>Largura útil da impressão (mm) — só neste computador</span><input class="input" type="number" step="1" min="40" max="80" data-aj-util></label>
+          <label class="field"><span>Afastar da borda esquerda (mm)</span><input class="input" type="number" step="0.5" min="0" max="10" data-aj-esq></label></div>
+          <p class="xs muted">Se o cupom sair cortado à direita, diminua a largura útil (ex.: 70). Padrão: 72 mm para bobina de 80 mm.</p>
           <label class="field"><span>Teclado na tela (só neste computador)</span><select class="input" data-tk-modo>
             <option value="auto">Automático — números ao tocar com o dedo</option><option value="sempre">Sempre — monitor touch (números e letras)</option><option value="nunca">Desligado</option></select></label>
           <div class="row"><button class="btn btn-primary" type="submit">${UI.icon('check')}Salvar</button><button class="btn" type="button" data-test>${UI.icon('printer')}Testar impressão</button></div>
@@ -1268,6 +1279,10 @@ const Config = {
       if (d.pixChave) { try { PaymentService.Pix.payload({ chave: d.pixChave, nome: d.pixNome || d.nome, cidade: d.pixCidade || d.cidade, valor: 1 }); } catch (x) { return UI.toast(x.message, 'err'); } }
       this.salvar(d, 'Dados da empresa salvos.');
     });
+    const aju = U.$('[data-aj-util]', el), aje = U.$('[data-aj-esq]', el), aj0 = Printer.ajuste(Store.config.cupomLargura);
+    aju.value = aj0.util; aje.value = aj0.esq;
+    const salvaAj = () => { try { localStorage.setItem('pdv_impressora', JSON.stringify({ util: aju.value, esq: aje.value })); } catch (e) { /* sem storage */ } UI.toast('Ajuste da impressora salvo neste computador.'); };
+    aju.addEventListener('change', salvaAj); aje.addEventListener('change', salvaAj);
     const tkm = U.$('[data-tk-modo]', el); tkm.value = Teclado.modo(); tkm.addEventListener('change', () => { Teclado.setModo(tkm.value); UI.toast('Teclado na tela: ' + tkm.options[tkm.selectedIndex].text.split(' —')[0] + '.'); });
     U.$('[data-test]', el).addEventListener('click', () => { const fm = U.$('[data-f]', el); Printer.cupom(Printer.header() + '<div class="c-center c-bold">TESTE DE IMPRESSÃO</div>' + Printer.row('Bobina', fm.cupomLargura.value + ' mm') + '<div class="c-sep"></div><div class="c-center">1234567890ABCDEFGHIJ</div>' + Printer.footer(), { modo: fm.impressoraModo.value, largura: fm.cupomLargura.value }); });
     U.$('[data-logo]', el).addEventListener('change', async (ev) => {

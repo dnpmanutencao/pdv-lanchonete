@@ -528,7 +528,7 @@ input.tk-alvo { outline: 3px solid var(--brand); outline-offset: 1px; }
 .tk-open .login { grid-template-columns: 1fr; }
 .tk-open #view { padding-bottom: calc(var(--tk-h, 420px) + 1rem); }
 
-@media print { #print-area .cupom-img { display: block; margin: 0 auto; image-rendering: pixelated; } }
+@media print { #print-area .cupom-img { display: block; margin: 0; image-rendering: pixelated; } }
 
 /* com o teclado aberto, a janela fica toda acima dele (nada some atrás do teclado) */
 .tk-open .modal-backdrop { align-items: flex-start; padding-bottom: calc(var(--tk-h, 420px) + .5rem); }
