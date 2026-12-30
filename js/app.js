@@ -1624,13 +1624,15 @@ const Teclado = {
     this.el.addEventListener('pointerdown', (e) => { e.preventDefault(); const b = e.target.closest('[data-k]'); if (b) this.tecla(b.dataset.k); });
     document.body.appendChild(this.el);
   },
+  /** Campo de valor em dinheiro/quantidade (vírgula, 2 casas). CPF, telefone etc. são só dígitos em sequência. */
+  ehValor(i) { const im = i.getAttribute('data-im') ?? i.getAttribute('inputmode') ?? ''; return i.type === 'number' || im === 'decimal'; },
   desenhar() {
     const b = (k, cls = '', txt = k) => `<button type="button" data-k="${U.esc(k)}" class="${cls}">${txt}</button>`;
     const top = `<div class="tk-top"><span data-tk-label></span><b data-tk-val></b></div>`;
     if (this.tipo === 'num') {
-      const tel = this.input.type === 'tel';
+      const tel = this.input.type === 'tel', valor = this.ehValor(this.input);
       this.el.className = 'teclado tk-num' + (this.el.classList.contains('on') ? ' on' : '');
-      this.el.innerHTML = top + `<div class="tk-grid">${['7', '8', '9', '4', '5', '6', '1', '2', '3'].map((k) => b(k)).join('')}${tel ? b('(', '', '( )') : b(',')}${b('0')}${b('⌫')}${b('C', 'tk-sec', 'Limpar')}${b('OK', 'tk-ok', 'OK')}</div>`;
+      this.el.innerHTML = top + `<div class="tk-grid">${['7', '8', '9', '4', '5', '6', '1', '2', '3'].map((k) => b(k)).join('')}${tel ? b('(', '', '( )') : valor ? b(',') : b('-')}${b('0')}${b('⌫')}${b('LIMPAR', 'tk-sec', 'Limpar')}${b('OK', 'tk-ok', 'OK')}</div>`;
     } else {
       const M = (k) => (this.maius ? k.toUpperCase() : k);
       const linhas = ['1234567890', 'qwertyuiop', 'asdfghjklç', 'zxcvbnm'];
@@ -1638,7 +1640,7 @@ const Teclado = {
       this.el.innerHTML = top + `<div class="tk-rows">
         ${linhas.map((l, i) => `<div class="tk-row">${i === 3 ? b('⇧', 'tk-sec' + (this.maius ? ' tk-on' : ''), '⇧') : ''}${[...l].map((k) => b(M(k))).join('')}${i === 3 ? b('⌫', 'tk-sec') : ''}</div>`).join('')}
         <div class="tk-row tk-ac">${[...'ãáâàéêíóõôú'].map((k) => b(M(k))).join('')}</div>
-        <div class="tk-row">${b('@')}${b('.')}${b('-')}${b(' ', 'tk-space', 'espaço')}${b('C', 'tk-sec', 'Limpar')}${b('OK', 'tk-ok', 'OK')}</div></div>`;
+        <div class="tk-row">${b('@')}${b('.')}${b('-')}${b(' ', 'tk-space', 'espaço')}${b('LIMPAR', 'tk-sec', 'Limpar')}${b('OK', 'tk-ok', 'OK')}</div></div>`;
     }
     const lab = this.input.closest('label, .field');
     this.el.querySelector('[data-tk-label]').textContent = lab && lab.querySelector('span') ? lab.querySelector('span').textContent : (this.input.placeholder || '');
@@ -1647,7 +1649,7 @@ const Teclado = {
   abrir(inp, tipo) {
     if (!this.el) this.montar();
     if (this.input && this.input !== inp) this.input.classList.remove('tk-alvo');
-    this.input = inp; this.tipo = tipo; this.novo = tipo === 'num'; this.buf = String(inp.value || '').replace('.', ','); this.maius = tipo === 'txt' && !inp.value && inp.type === 'text' && !/usu|user|login|email/i.test(inp.name || inp.id || '');
+    this.input = inp; this.tipo = tipo; this.novo = tipo === 'num' && this.ehValor(inp); this.buf = String(inp.value || '').replace('.', ','); this.maius = tipo === 'txt' && !inp.value && inp.type === 'text' && !/usu|user|login|email/i.test(inp.name || inp.id || '');
     inp.classList.add('tk-alvo');
     this.desenhar();
     // não deixa o teclado do Windows abrir por cima do nosso
@@ -1659,16 +1661,16 @@ const Teclado = {
   },
   mostrar() {
     const v = this.input.value;
-    this.el.querySelector('[data-tk-val]').textContent = this.tipo === 'num' && this.input.type !== 'tel' ? (this.buf || '0') : this.input.type === 'password' ? '•'.repeat(v.length) || ' ' : (v || ' ');
+    this.el.querySelector('[data-tk-val]').textContent = this.tipo === 'num' && this.ehValor(this.input) ? (this.buf || '0') : this.input.type === 'password' ? '•'.repeat(v.length) || ' ' : (v || ' ');
   },
   tecla(k) {
     const i = this.input;
     if (!i) return;
     if (k === 'OK') return this.fechar();
     let v = String(i.value || '');
-    if (this.tipo === 'num' && i.type !== 'tel') {
+    if (this.tipo === 'num' && this.ehValor(i)) {
       let buf = this.buf; // guardado à parte: campo numérico não aceita "20," no meio da digitação
-      if (k === 'C') buf = '';
+      if (k === 'LIMPAR') buf = '';
       else if (k === '⌫') buf = this.novo ? '' : buf.slice(0, -1);
       else {
         if (this.novo) buf = '';
@@ -1681,7 +1683,7 @@ const Teclado = {
       v = buf.replace(',', '.').replace(/\.$/, '');
     } else {
       if (k === '⇧') { this.maius = !this.maius; return this.desenhar(); }
-      if (k === 'C') v = '';
+      if (k === 'LIMPAR') v = '';
       else if (k === '⌫') v = v.slice(0, -1);
       else if (k === '(') v += v.includes('(') && !v.includes(')') ? ') ' : '(';
       else { const max = i.maxLength > 0 ? i.maxLength : 999; if (v.length >= max) return; v += k; if (this.maius && /\p{L}/u.test(k)) { this.maius = false; this.desenhar(); } }
