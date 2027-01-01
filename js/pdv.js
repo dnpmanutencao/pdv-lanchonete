@@ -53,12 +53,26 @@ const Pdv = {
     if (window.matchMedia('(min-width: 1024px)').matches) setTimeout(() => q.focus(), 60);
   },
 
+  /** Mais vendidos primeiro: quantidade vendida nos últimos 30 dias (item por kg conta 1 por lançamento).
+   *  Com itens no carrinho a ordem fica congelada, para os botões não mudarem de lugar no meio da venda. */
+  ranking() {
+    if (this._rank && this.cart.length) return this._rank;
+    const de = U.addDays(U.today(), -30);
+    const ids = new Set(Store.data.Vendas.filter((v) => v.status !== 'CANCELADA' && String(v.data).slice(0, 10) >= de).map((v) => String(v.id)));
+    const r = {};
+    Store.data.Itens.forEach((i) => {
+      if (i.produtoId && ids.has(String(i.vendaId))) r[i.produtoId] = (r[i.produtoId] || 0) + (i.unidade === 'kg' ? 1 : U.num(i.quantidade));
+    });
+    return (this._rank = r);
+  },
+
   filtrados() {
+    const r = this.ranking();
     const t = U.norm(this.busca);
     return this.produtosAtivos()
       .filter((p) => !this.categoria || p.categoria === this.categoria)
       .filter((p) => !t || U.norm(p.nome).includes(t) || U.norm(p.categoria).includes(t))
-      .sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+      .sort((a, b) => ((r[b.id] || 0) - (r[a.id] || 0)) || String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
   },
 
   grid() {
