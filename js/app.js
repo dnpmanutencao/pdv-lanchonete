@@ -442,7 +442,7 @@ const Printer = {
   cupom(html, opts = {}) {
     if ((opts.modo || Store.config.impressoraModo) === 'rawbt') return this.rawbt(html, opts.largura);
     const lg = String(opts.largura || this.largura()) === '58' ? '58' : '80';
-    if (Store.config.impressoraModo !== 'texto') return this.cupomImagem(html, lg);
+    if (Store.config.impressoraModo !== 'texto') return this.direto(html, lg).then((ok) => ok || this.cupomImagem(html, lg));
     const area = U.$('#print-area');
     area.innerHTML = `<div class="cupom w${lg}">${html}<div class="c-feed"></div></div>`;
     this._waitImgs(area).then(() => {
@@ -453,6 +453,32 @@ const Printer = {
       this._page(`size: ${lg}mm ${Math.max(mm, 40)}mm; margin: 0;`);
       setTimeout(() => window.print(), 80);
     });
+  },
+
+  /* ---- Impressão direta pelo "programa da impressora" do caixa (Windows): manda o cupom pronto
+     em ESC/POS para a impressora, sem passar pelo driver/página do Windows (sem papel desperdiçado). ---- */
+  AGENTE: 'http://127.0.0.1:9111',
+  _ag: { ok: null, em: 0 },
+  async agenteOk() {
+    const a = this._ag;
+    if (a.ok !== null && Date.now() - a.em < (a.ok ? 300000 : 30000)) return a.ok;
+    try {
+      const r = await fetch(this.AGENTE + '/status', { signal: AbortSignal.timeout(1200) });
+      const j = await r.json(); a.ok = !!j.ok; a.nome = j.impressora || '';
+    } catch (e) { a.ok = false; }
+    a.em = Date.now();
+    return a.ok;
+  },
+  async direto(html, lg) {
+    if (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || !(await this.agenteOk())) return false;
+    try {
+      const canvas = await this.cupomCanvas(html, lg);
+      const b64 = this.escpos(canvas, lg === '58' ? 384 : 576);
+      const r = await fetch(this.AGENTE + '/imprimir', { method: 'POST', body: b64, signal: AbortSignal.timeout(15000) });
+      const j = await r.json();
+      if (!j.ok) { UI.toast('Impressora: ' + (j.erro || 'falhou') + '. Imprimindo pelo Windows.', 'err'); return false; }
+      return true;
+    } catch (e) { this._ag.ok = null; return false; }
   },
 
   /** Ajuste fino da impressora deste computador (largura útil e deslocamento, em mm). */
