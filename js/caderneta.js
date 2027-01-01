@@ -330,10 +330,9 @@ const Fiados = {
   async excluir(c) {
     const temHist = this.vendasFiado(c.id).length || this.pagamentos(c.id).length || Store.data.Vendas.some((v) => String(v.clienteId) === String(c.id));
     const saldo = this.saldo(c.id);
-    const aviso = saldo > 0.004 ? `<div class="alert alert-warning mb">${UI.icon('alert')}<div><b>Atenção: ${U.esc(c.nome)} ainda deve ${U.money(saldo)}.</b> Ao excluir, esse valor sai da lista de fiados e das cobranças.</div></div>` : '';
-    const motivo = await UI.motivo('Excluir cliente', `${aviso}${U.esc(c.nome)} vai sair da lista de clientes.${temHist ? ' As compras e pagamentos antigos continuam no histórico do caixa.' : ''} Não dá para desfazer.`);
-    if (!motivo) return;
-    const j = await Ops.run('excluirCliente', { id: c.id, motivo }, { ok: 'Cliente excluído.' });
+    const aviso = saldo > 0.004 ? `⚠ ATENÇÃO: ${c.nome} ainda deve ${U.money(saldo)}. Ao excluir, esse valor sai da lista de fiados e das cobranças.\n\n` : '';
+    if (!(await UI.confirm(`${aviso}Excluir o cliente “${c.nome}”?${temHist ? ' As compras e pagamentos antigos continuam no histórico do caixa.' : ''} Não dá para desfazer.`, 'Excluir cliente', true))) return;
+    const j = await Ops.run('excluirCliente', { id: c.id }, { ok: 'Cliente excluído.' });
     if (j && j.removido) Store.forget('Clientes', [j.removido]);
     if (j && this.view && App.current === 'fiados') this.render(this.view);
   },

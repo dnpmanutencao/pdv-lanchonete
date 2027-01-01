@@ -99,7 +99,7 @@ const du=(d,n)=>vm.runInContext(`diaUtilMesSeguinte('${d}',${n})`,ctx); check('5
   q=call('excluirCliente',{id:id1,motivo:'cadastro duplicado'},adm);
   check('exclui cliente sem histórico (apaga a linha)', q.ok && q.removido===id1 && !ctx.DB.rows('Clientes').some(c=>c.id===id1), q);
   const comSaldo=ctx.DB.rows('Clientes').find(c=>Math.abs(ctx.saldoCliente(c.id))>0.01);
-  q=call('excluirCliente',{id:comSaldo.id,motivo:'teste saldo'},adm);
+  q=call('excluirCliente',{id:comSaldo.id},adm);
   check('exclui cliente com saldo em aberto (só aviso) e registra o saldo na auditoria', q.ok && String(ctx.DB.rows('Clientes').find(c=>c.id===comSaldo.id).excluido)==='true' && ctx.DB.rows('Auditoria').some(a=>a.acao==='CLIENTE_EXCLUIDO' && /saldo em aberto/.test(a.motivo)), q);
   call('salvarCliente',{cliente:{nome:'Cliente Quitado',telefone:'15977776666'}},adm);
   const c2=ctx.DB.rows('Clientes').find(c=>c.nome==='Cliente Quitado');

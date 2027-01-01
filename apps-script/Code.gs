@@ -22,7 +22,7 @@
  * =============================================================================
  */
 
-const VERSION = '2.6.2';
+const VERSION = '2.6.3';
 const SUPORTE = 'suporte';
 const TZ = 'America/Sao_Paulo';
 const BACKUP_FOLDER = 'PDV - Backups (não apagar)';
@@ -984,7 +984,7 @@ const ACTIONS = {
       const c = DB.find('Clientes', 'id', p.id);
       if (!c) throw E('Cliente não encontrado.');
       const saldo = r2(saldoCliente(c.id));
-      const motivo = exigirMotivo(p.motivo) + (Math.abs(saldo) > 0.004 ? ' (excluído com saldo em aberto de R$ ' + saldo.toFixed(2).replace('.', ',') + ')' : '');
+      const motivo = (str(p.motivo, 300) || 'Excluído pelo usuário') + (Math.abs(saldo) > 0.004 ? ' (excluído com saldo em aberto de R$ ' + saldo.toFixed(2).replace('.', ',') + ')' : '');
       const temHistorico = DB.rows('Vendas').some((v) => String(v.clienteId) === String(c.id)) || DB.rows('Pagamentos').some((x) => String(x.clienteId) === String(c.id));
       const antes = Object.assign({}, c); delete antes._row;
       if (!temHistorico) {
