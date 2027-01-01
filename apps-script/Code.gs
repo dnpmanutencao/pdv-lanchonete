@@ -22,7 +22,7 @@
  * =============================================================================
  */
 
-const VERSION = '2.5.0';
+const VERSION = '2.6.1';
 const SUPORTE = 'suporte';
 const TZ = 'America/Sao_Paulo';
 const BACKUP_FOLDER = 'PDV - Backups (não apagar)';
@@ -33,7 +33,7 @@ const KEEP_BACKUPS = 30;
 const SCHEMA = {
   Config: ['chave', 'valor', 'atualizadoEm', 'atualizadoPor'],
   Usuarios: ['email', 'nome', 'perfil', 'ativo', 'pinHash', 'criadoEm', 'criadoPor', 'ultimoAcesso', 'senhaHash', 'senhaSalt', 'trocarSenha', 'tentativas', 'bloqueadoAte'],
-  Clientes: ['id', 'nome', 'apelido', 'telefone', 'cpf', 'obs', 'limite', 'prazoDias', 'bloqueado', 'motivoBloqueio', 'ativo', 'criadoEm', 'criadoPor', 'atualizadoEm', 'atualizadoPor'],
+  Clientes: ['id', 'nome', 'apelido', 'telefone', 'cpf', 'obs', 'limite', 'prazoDias', 'bloqueado', 'motivoBloqueio', 'ativo', 'criadoEm', 'criadoPor', 'atualizadoEm', 'atualizadoPor', 'excluido'],
   Produtos: ['id', 'tipo', 'nome', 'categoria', 'unidade', 'preco', 'custo', 'estoque', 'estoqueMin', 'ativo', 'criadoEm', 'atualizadoEm', 'atualizadoPor', 'foto'],
   Insumos: ['id', 'nome', 'unidade', 'custo', 'estoque', 'estoqueMin', 'atualizadoEm', 'atualizadoPor'],
   Fichas: ['produtoId', 'insumoId', 'quantidade', 'unidade'],
@@ -975,6 +975,32 @@ const ACTIONS = {
       DB.update('Clientes', c);
       audit(user, 'CLIENTE_ANONIMIZADO_LGPD', 'Cliente', c.id, { dados: '[dados pessoais removidos]' }, { nome: c.nome }, motivo, '');
       return { patch: { Clientes: [Object.assign({}, c)] } };
+    }
+  },
+
+  excluirCliente: {
+    admin: true,
+    run(user, p) {
+      const c = DB.find('Clientes', 'id', p.id);
+      if (!c) throw E('Cliente não encontrado.');
+      const saldo = saldoCliente(c.id);
+      if (Math.abs(saldo) > 0.004) throw E('Este cliente ainda tem saldo de R$ ' + r2(saldo).toFixed(2).replace('.', ',') + '. Receba ou cancele os lançamentos antes de excluir.');
+      const motivo = exigirMotivo(p.motivo);
+      const temHistorico = DB.rows('Vendas').some((v) => String(v.clienteId) === String(c.id)) || DB.rows('Pagamentos').some((x) => String(x.clienteId) === String(c.id));
+      const antes = Object.assign({}, c); delete antes._row;
+      if (!temHistorico) {
+        DB.sheet('Clientes').deleteRow(c._row);
+        delete DB._c.Clientes; DB.touch('Clientes');
+        audit(user, 'CLIENTE_EXCLUIDO', 'Cliente', c.id, antes, null, motivo, '');
+        return { removido: c.id };
+      }
+      // tem compras/pagamentos: some das listas, mas o histórico financeiro e os relatórios continuam corretos
+      DB.ensureCol('Clientes', 'excluido');
+      const atual = DB.find('Clientes', 'id', p.id);
+      atual.excluido = 'true'; atual.ativo = 'false'; atual.atualizadoEm = now(); atual.atualizadoPor = user.email;
+      DB.update('Clientes', atual);
+      audit(user, 'CLIENTE_EXCLUIDO', 'Cliente', c.id, antes, { excluido: true }, motivo + ' (histórico financeiro mantido)', '');
+      return { patch: { Clientes: [Object.assign({}, atual)] } };
     }
   },
 

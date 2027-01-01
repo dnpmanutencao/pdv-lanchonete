@@ -76,6 +76,13 @@ const Store = (() => {
     });
     emit();
   }
+  /** Tira registros que o servidor apagou de vez (ex.: cliente excluído sem histórico). */
+  function forget(t, ids) {
+    if (!data[t]) return;
+    const k = keyOf(t), set = new Set(ids.map(String));
+    data[t] = data[t].filter((r) => !set.has(String(r[k])));
+    emit();
+  }
   function remove(t, ids) {
     if (!data[t] || !ids || !ids.length) return;
     const k = keyOf(t);
@@ -117,7 +124,7 @@ const Store = (() => {
   }
 
   return {
-    data, TABLES, load, merge, remove, loadCache, clearCache, setFichas, setConfig, on, formas, formasAtivas, forma, usuarioNome,
+    data, TABLES, load, merge, remove, forget, loadCache, clearCache, setFichas, setConfig, on, formas, formasAtivas, forma, usuarioNome,
     get config() { return config; },
     get info() { return info; },
     isAdmin: () => !!(Auth.user() && Auth.user().perfil === 'admin')

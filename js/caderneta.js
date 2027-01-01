@@ -11,7 +11,7 @@ const Fiados = {
   view: null,
 
   cliente(id) { return Store.data.Clientes.find((c) => String(c.id) === String(id)) || null; },
-  clientes() { return Store.data.Clientes.slice().sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR')); },
+  clientes() { return Store.data.Clientes.filter((c) => !U.isTrue(c.excluido)).sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR')); },
   nomeExib(c) { return c ? (c.apelido ? `${c.nome} (${c.apelido})` : c.nome) : ''; },
 
   vendasFiado(id) { return Store.data.Vendas.filter((v) => String(v.clienteId) === String(id) && v.forma === 'fiado'); },
@@ -70,7 +70,7 @@ const Fiados = {
       situacao
     };
   },
-  resumos() { return Store.data.Clientes.map((c) => this.resumo(c)); },
+  resumos() { return Store.data.Clientes.filter((c) => !U.isTrue(c.excluido)).map((c) => this.resumo(c)); },
   contarVencidos() { return Store.data.Clientes.length ? this.resumos().filter((r) => r.vencido > 0 && U.isTrue(r.cliente.ativo)).length : 0; },
 
   badgeSituacao(r) {
@@ -244,7 +244,7 @@ const Fiados = {
           <button class="btn" data-act="wa" ${U.digits(c.telefone).length >= 10 ? '' : 'disabled'}>${UI.icon('whatsapp')}WhatsApp</button>
           <button class="btn btn-ghost" data-act="editar">${UI.icon('edit')}Editar</button>
           ${admin ? `<button class="btn btn-ghost" data-act="bloq">${UI.icon(U.isTrue(c.bloqueado) ? 'unlock' : 'lock')}${U.isTrue(c.bloqueado) ? 'Desbloquear' : 'Bloquear'}</button>` : ''}
-          ${admin && Math.abs(r.saldo) < 0.005 ? `<button class="btn btn-ghost" data-act="lgpd">${UI.icon('shield')}Anonimizar</button>` : ''}
+          ${admin && Math.abs(r.saldo) < 0.005 ? `<button class="btn btn-ghost" data-act="lgpd">${UI.icon('shield')}Anonimizar</button><button class="btn btn-ghost neg" data-act="excluir">${UI.icon('x')}Excluir cliente</button>` : ''}
         </div>
         <div class="card mt">
           <div class="card-h"><h3>${UI.icon('history')} Histórico</h3>
@@ -264,6 +264,7 @@ const Fiados = {
           if (a === 'editar') go(async () => { await this.editar(c); this.abrir(c.id); });
           if (a === 'bloq') go(async () => { await this.bloquear(c); this.abrir(c.id); });
           if (a === 'lgpd') go(() => this.anonimizar(c));
+          if (a === 'excluir') go(() => this.excluir(c));
         }));
         U.$('[data-filtrar]', el).addEventListener('click', () => go(() => this.abrir(c.id, { de: U.$('[data-de]', el).value, ate: U.$('[data-ate]', el).value })));
         U.$$('[data-cancv]', el).forEach((b) => b.addEventListener('click', () => go(async () => { await this.cancelarVenda(b.dataset.cancv); this.abrir(c.id, { de, ate }); })));
@@ -322,6 +323,15 @@ const Fiados = {
     const motivo = await UI.motivo('Anonimizar cliente (LGPD)', 'Remove nome, apelido, telefone, CPF e observações. Os lançamentos financeiros continuam no histórico, sem identificar a pessoa. Não dá para desfazer.');
     if (!motivo) return;
     const j = await Ops.run('anonimizarCliente', { id: c.id, motivo }, { ok: 'Cliente anonimizado.' });
+    if (j && this.view && App.current === 'fiados') this.render(this.view);
+  },
+
+  async excluir(c) {
+    const temHist = this.vendasFiado(c.id).length || this.pagamentos(c.id).length || Store.data.Vendas.some((v) => String(v.clienteId) === String(c.id));
+    const motivo = await UI.motivo('Excluir cliente', `${U.esc(c.nome)} vai sair da lista de clientes.${temHist ? ' As compras e pagamentos antigos continuam nos relatórios e no histórico.' : ''} Não dá para desfazer.`);
+    if (!motivo) return;
+    const j = await Ops.run('excluirCliente', { id: c.id, motivo }, { ok: 'Cliente excluído.' });
+    if (j && j.removido) Store.forget('Clientes', [j.removido]);
     if (j && this.view && App.current === 'fiados') this.render(this.view);
   },
 

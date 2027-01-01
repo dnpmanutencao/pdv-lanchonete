@@ -5,7 +5,7 @@ const src=fs.readFileSync(require('path').join(__dirname,'..','apps-script','Cod
 function mkSheet(name){ const s={name,data:[],maxRows:1000,
   getName(){return name}, getLastRow(){ let n=this.data.length; while(n>0 && this.data[n-1].every(c=>c===''||c==null)) n--; return n; },
   getLastColumn(){ return this.data.reduce((m,r)=>Math.max(m, r.reduce((k,c,i)=> (c!==''&&c!=null)? i+1:k,0)),0); },
-  getMaxRows(){return this.maxRows}, insertRowsAfter(a,n){this.maxRows+=n},
+  getMaxRows(){return this.maxRows}, insertRowsAfter(a,n){this.maxRows+=n}, deleteRow(r){ this.data.splice(r-1,1); },
   getRange(r,c,nr=1,nc=1){ const sh=this; return { getValues(){ const out=[]; for(let i=0;i<nr;i++){ const row=[]; for(let j=0;j<nc;j++){ const v=(sh.data[r-1+i]||[])[c-1+j]; row.push(v===undefined?'':v);} out.push(row);} return out; },
     setValues(v){ if(r-1+nr>sh.maxRows) throw new Error('out of bounds'); for(let i=0;i<v.length;i++){ sh.data[r-1+i]=sh.data[r-1+i]||[]; for(let j=0;j<v[i].length;j++){ let x=v[i][j]; if(typeof x==='string'&&x.startsWith("'")) x=x.slice(1); sh.data[r-1+i][c-1+j]=x; } } return this; },
     setFontWeight(){return this}, setBackground(){return this}, setNumberFormat(){return this},
@@ -93,6 +93,24 @@ r=call('salvarUsuario',{usuario:{email:'suporte',perfil:'funcionario'}},adm); ch
 r=call('salvarConfig',{valores:{formas:JSON.stringify([{id:'dinheiro',nome:'Dinheiro',tipo:'dinheiro',taxa:0},{id:'vr',nome:'Vale-refeição',tipo:'outro',taxa:3.5}])}},adm); check('formas de pagamento configuráveis', r.ok && JSON.parse(r.config.formas)[1].nome==='Vale-refeição', r);
 r=call('salvarCliente',{cliente:{nome:'=HYPERLINK("x")'}},adm); ctx.DB._c={}; ctx.DB._h={}; const raw=ss.getSheetByName('Clientes').data.find(x=>String(x[1]).includes('HYPERLINK')); check('fórmula maliciosa gravada como texto', r.ok && raw && raw[1]==='=HYPERLINK("x")' , raw);
 const du=(d,n)=>vm.runInContext(`diaUtilMesSeguinte('${d}',${n})`,ctx); check('5º dia útil: compra 18/12/2026 vence 08/01/2027 (1º de jan feriado)', du('2026-12-18',5)==='2027-01-08', du('2026-12-18',5)); check('5º dia útil pula Sexta-feira Santa (abr/2026)', du('2026-03-10',5)==='2026-04-08', du('2026-03-10',5));
+/* Excluir cliente */
+{ let q=call('salvarCliente',{cliente:{nome:'Cliente Sem Compras',telefone:'15988887777'}},adm);
+  const id1=ctx.DB.rows('Clientes').find(c=>c.nome==='Cliente Sem Compras').id;
+  q=call('excluirCliente',{id:id1,motivo:'cadastro duplicado'},adm);
+  check('exclui cliente sem histórico (apaga a linha)', q.ok && q.removido===id1 && !ctx.DB.rows('Clientes').some(c=>c.id===id1), q);
+  const comSaldo=ctx.DB.rows('Clientes').find(c=>Math.abs(ctx.saldoCliente(c.id))>0.01);
+  q=call('excluirCliente',{id:comSaldo.id,motivo:'teste saldo'},adm);
+  check('não exclui cliente com saldo em aberto', !q.ok && /saldo/.test(q.erro), q);
+  call('salvarCliente',{cliente:{nome:'Cliente Quitado',telefone:'15977776666'}},adm);
+  const c2=ctx.DB.rows('Clientes').find(c=>c.nome==='Cliente Quitado');
+  let v=call('registrarVenda',{forma:'fiado',clienteId:c2.id,confirmarExcecao:true,itens:[{produtoId:cafe.id,quantidade:1}]},adm,'KEXC');
+  call('registrarPagamento',{clienteId:c2.id,valor:v.venda.total,forma:'dinheiro'},adm,'KEXP');
+  const n=ctx.DB.rows('Vendas').length;
+  q=call('excluirCliente',{id:c2.id,motivo:'não compra mais'},adm);
+  const c3=ctx.DB.rows('Clientes').find(c=>c.id===c2.id);
+  check('cliente quitado com histórico: some da lista, compras ficam', q.ok && c3 && String(c3.excluido)==='true' && ctx.DB.rows('Vendas').length===n, {q,c3});
+  check('exclusão fica na auditoria', ctx.DB.rows('Auditoria').filter(a=>a.acao==='CLIENTE_EXCLUIDO').length===2);
+}
 /* Foto de produto */
 { let q=call('salvarProduto',{produto:{nome:'Brigadeiro',preco:3,foto:{mime:'image/jpeg',base64:'AAAA'}}},adm);
   check('produto com foto', q.ok && /drive\.google\.com\/thumbnail\?id=/.test(q.produto.foto), q);
