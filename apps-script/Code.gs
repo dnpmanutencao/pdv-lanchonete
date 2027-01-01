@@ -1260,3 +1260,26 @@ const ACTIONS = {
 
 /** Rode uma vez no editor para autorizar o envio pelo WhatsApp (acesso a serviços externos). */
 function autorizarWhatsApp() { UrlFetchApp.fetch('https://graph.facebook.com/', { muteHttpExceptions: true }); Logger.log('Autorizado.'); }
+
+/**
+ * ZERAR DADOS DE TESTE — rode só pelo editor (não fica disponível no sistema).
+ * Faz um backup antes. Mantém: configurações da empresa e o usuário "suporte".
+ * Apaga: clientes, produtos, vendas, itens, pagamentos, despesas, demais usuários e o histórico.
+ */
+function zerarDadosDeTeste() {
+  return withLock(() => {
+    const b = fazerBackup('antes de zerar os dados de teste');
+    const contagem = {};
+    ['Clientes', 'Produtos', 'Insumos', 'Fichas', 'Vendas', 'Itens', 'Pagamentos', 'Despesas', 'Auditoria'].forEach((n) => {
+      contagem[n] = DB.rows(n).length;
+      DB.replaceAll(n, []);
+    });
+    const sup = DB.rows('Usuarios').filter((u) => String(u.email).toLowerCase() === SUPORTE).map((u) => { const o = Object.assign({}, u); delete o._row; return o; });
+    contagem.Usuarios = DB.rows('Usuarios').length - sup.length;
+    DB.replaceAll('Usuarios', sup);
+    try { const it = pasta(FOTOS_FOLDER).getFiles(); while (it.hasNext()) it.next().setTrashed(true); } catch (e) { /* sem fotos */ }
+    audit(null, 'DADOS_ZERADOS', 'Sistema', '', null, contagem, 'Fim dos testes: dados zerados (backup: ' + b.nome + ')', '');
+    Logger.log('Backup: ' + b.nome + ' | apagados: ' + JSON.stringify(contagem));
+    return contagem;
+  });
+}

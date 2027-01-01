@@ -143,4 +143,12 @@ const du=(d,n)=>vm.runInContext(`diaUtilMesSeguinte('${d}',${n})`,ctx); check('5
   check('falha no WhatsApp não impede a venda', q.ok && q.venda && q.wa && !q.wa.ok && /Payment/.test(q.wa.erro), q);
   call('salvarConfig',{valores:{waModo:'manual'}},adm);
 }
+/* Zerar dados de teste (último teste) */
+{ ctx.fazerBackup=()=>({id:'B1',nome:'Backup teste'}); const antesCfg=JSON.stringify(ctx.cfgAll());
+  const r=ctx.zerarDadosDeTeste();
+  check('zerar: apaga clientes, produtos, vendas, pagamentos', ctx.DB.rows('Clientes').length===0 && ctx.DB.rows('Produtos').length===0 && ctx.DB.rows('Vendas').length===0 && ctx.DB.rows('Pagamentos').length===0 && ctx.DB.rows('Itens').length===0, r);
+  check('zerar: mantém só o suporte e as configurações', ctx.DB.rows('Usuarios').length===1 && ctx.DB.rows('Usuarios')[0].email==='suporte' && JSON.stringify(ctx.cfgAll())===antesCfg);
+  check('zerar: auditoria registra só a limpeza', ctx.DB.rows('Auditoria').length===1 && ctx.DB.rows('Auditoria')[0].acao==='DADOS_ZERADOS');
+  const lg=call('login',{usuario:'suporte',senha:'x'},null); check('zerar: suporte continua existindo', !!ctx.DB.rows('Usuarios').find(u=>u.email==='suporte'));
+}
 console.log(fails? `\n${fails} FALHA(S)` : '\nTODOS OS TESTES PASSARAM');
