@@ -22,7 +22,7 @@
  * =============================================================================
  */
 
-const VERSION = '2.6.1';
+const VERSION = '2.6.2';
 const SUPORTE = 'suporte';
 const TZ = 'America/Sao_Paulo';
 const BACKUP_FOLDER = 'PDV - Backups (não apagar)';
@@ -34,7 +34,7 @@ const SCHEMA = {
   Config: ['chave', 'valor', 'atualizadoEm', 'atualizadoPor'],
   Usuarios: ['email', 'nome', 'perfil', 'ativo', 'pinHash', 'criadoEm', 'criadoPor', 'ultimoAcesso', 'senhaHash', 'senhaSalt', 'trocarSenha', 'tentativas', 'bloqueadoAte'],
   Clientes: ['id', 'nome', 'apelido', 'telefone', 'cpf', 'obs', 'limite', 'prazoDias', 'bloqueado', 'motivoBloqueio', 'ativo', 'criadoEm', 'criadoPor', 'atualizadoEm', 'atualizadoPor', 'excluido'],
-  Produtos: ['id', 'tipo', 'nome', 'categoria', 'unidade', 'preco', 'custo', 'estoque', 'estoqueMin', 'ativo', 'criadoEm', 'atualizadoEm', 'atualizadoPor', 'foto'],
+  Produtos: ['id', 'tipo', 'nome', 'categoria', 'unidade', 'preco', 'custo', 'estoque', 'estoqueMin', 'ativo', 'criadoEm', 'atualizadoEm', 'atualizadoPor', 'foto', 'excluido'],
   Insumos: ['id', 'nome', 'unidade', 'custo', 'estoque', 'estoqueMin', 'atualizadoEm', 'atualizadoPor'],
   Fichas: ['produtoId', 'insumoId', 'quantidade', 'unidade'],
   Vendas: ['id', 'data', 'clienteId', 'forma', 'subtotal', 'desconto', 'total', 'taxa', 'liquido', 'cmv', 'recebido', 'troco', 'vencimento', 'transacao', 'obs', 'operador', 'status', 'canceladoEm', 'canceladoPor', 'motivoCancelamento', 'autorizadoPor', 'idem', 'baixa'],
@@ -983,9 +983,8 @@ const ACTIONS = {
     run(user, p) {
       const c = DB.find('Clientes', 'id', p.id);
       if (!c) throw E('Cliente não encontrado.');
-      const saldo = saldoCliente(c.id);
-      if (Math.abs(saldo) > 0.004) throw E('Este cliente ainda tem saldo de R$ ' + r2(saldo).toFixed(2).replace('.', ',') + '. Receba ou cancele os lançamentos antes de excluir.');
-      const motivo = exigirMotivo(p.motivo);
+      const saldo = r2(saldoCliente(c.id));
+      const motivo = exigirMotivo(p.motivo) + (Math.abs(saldo) > 0.004 ? ' (excluído com saldo em aberto de R$ ' + saldo.toFixed(2).replace('.', ',') + ')' : '');
       const temHistorico = DB.rows('Vendas').some((v) => String(v.clienteId) === String(c.id)) || DB.rows('Pagamentos').some((x) => String(x.clienteId) === String(c.id));
       const antes = Object.assign({}, c); delete antes._row;
       if (!temHistorico) {
@@ -1005,6 +1004,29 @@ const ACTIONS = {
   },
 
   /* ---------- Produtos / estoque ---------- */
+  excluirProduto: {
+    admin: true,
+    run(user, p) {
+      const o = DB.find('Produtos', 'id', p.id);
+      if (!o) throw E('Produto não encontrado.');
+      const antes = Object.assign({}, o); delete antes._row;
+      const vendido = DB.rows('Itens').some((i) => String(i.produtoId) === String(o.id));
+      if (!vendido) {
+        DB.sheet('Produtos').deleteRow(o._row);
+        delete DB._c.Produtos; DB.touch('Produtos');
+        apagarFoto(o.foto);
+        audit(user, 'PRODUTO_EXCLUIDO', 'Produto', o.id, antes, null, 'Excluído pelo usuário', '');
+        return { removido: o.id };
+      }
+      // já foi vendido: some das listas, mas as vendas antigas continuam com o nome e o preço da época
+      DB.ensureCol('Produtos', 'excluido');
+      const atual = DB.find('Produtos', 'id', p.id);
+      atual.excluido = 'true'; atual.ativo = 'false'; atual.atualizadoEm = now(); atual.atualizadoPor = user.email;
+      DB.update('Produtos', atual);
+      audit(user, 'PRODUTO_EXCLUIDO', 'Produto', o.id, antes, { excluido: true }, 'Excluído pelo usuário (vendas antigas mantidas)', '');
+      return { patch: { Produtos: [Object.assign({}, atual)] } };
+    }
+  },
   salvarProduto: {
     admin: true,
     run(user, p) {

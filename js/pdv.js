@@ -12,7 +12,7 @@ const Pdv = {
   categoria: '',
   view: null,
 
-  produtosAtivos() { return Store.data.Produtos.filter((p) => U.isTrue(p.ativo)); },
+  produtosAtivos() { return Store.data.Produtos.filter((p) => U.isTrue(p.ativo) && !U.isTrue(p.excluido)); },
 
   async iniciarFiado(clienteId) {
     let id = clienteId;

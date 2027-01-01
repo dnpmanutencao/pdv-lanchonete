@@ -244,7 +244,8 @@ const Fiados = {
           <button class="btn" data-act="wa" ${U.digits(c.telefone).length >= 10 ? '' : 'disabled'}>${UI.icon('whatsapp')}WhatsApp</button>
           <button class="btn btn-ghost" data-act="editar">${UI.icon('edit')}Editar</button>
           ${admin ? `<button class="btn btn-ghost" data-act="bloq">${UI.icon(U.isTrue(c.bloqueado) ? 'unlock' : 'lock')}${U.isTrue(c.bloqueado) ? 'Desbloquear' : 'Bloquear'}</button>` : ''}
-          ${admin && Math.abs(r.saldo) < 0.005 ? `<button class="btn btn-ghost" data-act="lgpd">${UI.icon('shield')}Anonimizar</button><button class="btn btn-ghost neg" data-act="excluir">${UI.icon('x')}Excluir cliente</button>` : ''}
+          ${admin && Math.abs(r.saldo) < 0.005 ? `<button class="btn btn-ghost" data-act="lgpd">${UI.icon('shield')}Anonimizar</button>` : ''}
+          ${admin ? `<button class="btn btn-ghost neg" data-act="excluir">${UI.icon('x')}Excluir cliente</button>` : ''}
         </div>
         <div class="card mt">
           <div class="card-h"><h3>${UI.icon('history')} Histórico</h3>
@@ -328,7 +329,9 @@ const Fiados = {
 
   async excluir(c) {
     const temHist = this.vendasFiado(c.id).length || this.pagamentos(c.id).length || Store.data.Vendas.some((v) => String(v.clienteId) === String(c.id));
-    const motivo = await UI.motivo('Excluir cliente', `${U.esc(c.nome)} vai sair da lista de clientes.${temHist ? ' As compras e pagamentos antigos continuam nos relatórios e no histórico.' : ''} Não dá para desfazer.`);
+    const saldo = this.saldo(c.id);
+    const aviso = saldo > 0.004 ? `<div class="alert alert-warning mb">${UI.icon('alert')}<div><b>Atenção: ${U.esc(c.nome)} ainda deve ${U.money(saldo)}.</b> Ao excluir, esse valor sai da lista de fiados e das cobranças.</div></div>` : '';
+    const motivo = await UI.motivo('Excluir cliente', `${aviso}${U.esc(c.nome)} vai sair da lista de clientes.${temHist ? ' As compras e pagamentos antigos continuam no histórico do caixa.' : ''} Não dá para desfazer.`);
     if (!motivo) return;
     const j = await Ops.run('excluirCliente', { id: c.id, motivo }, { ok: 'Cliente excluído.' });
     if (j && j.removido) Store.forget('Clientes', [j.removido]);

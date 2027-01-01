@@ -984,12 +984,12 @@ const Estoque = {
   renderSimples(view) {
     this.view = view;
     App.setActions(`<button class="btn btn-primary" data-np>${UI.icon('plus')}<span class="hide-sm">Novo produto</span></button>`, (el) => U.$('[data-np]', el).addEventListener('click', () => this.produtoSimples(null)));
-    U.$('#page-sub').textContent = `${Store.data.Produtos.filter((p) => U.isTrue(p.ativo)).length} produtos ativos`;
+    U.$('#page-sub').textContent = `${Store.data.Produtos.filter((p) => U.isTrue(p.ativo) && !U.isTrue(p.excluido)).length} produtos ativos`;
     view.innerHTML = `<div class="toolbar"><div class="search">${UI.icon('search')}<input type="search" data-q placeholder="Buscar produto" value="${U.esc(this.filtro)}"></div></div>
       <div class="card"><div class="card-b flush" data-t></div></div>
       <p class="xs muted mt">Mudar o preço vale só para vendas novas: cada venda guarda o preço do momento.</p>`;
     const draw = () => {
-      const l = Store.data.Produtos.filter((p) => this.match(p.nome)).sort((a, b) => (U.isTrue(b.ativo) - U.isTrue(a.ativo)) || String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+      const l = Store.data.Produtos.filter((p) => !U.isTrue(p.excluido) && this.match(p.nome)).sort((a, b) => (U.isTrue(b.ativo) - U.isTrue(a.ativo)) || String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
       const el = U.$('[data-t]', view);
       el.innerHTML = l.length ? l.map((p) => `<div class="list-item ${U.isTrue(p.ativo) ? '' : 'muted'}" data-ed="${U.esc(p.id)}">
           <div class="li-thumb">${p.foto ? `<img src="${U.esc(p.foto)}" alt="" loading="lazy">` : UI.icon('package')}</div>
@@ -1024,14 +1024,21 @@ const Estoque = {
         const rm = el.querySelector('[data-semfoto]');
         if (rm) rm.addEventListener('click', () => { semFoto = true; foto = null; prev.innerHTML = UI.icon('package', 'lg'); });
       },
-      actions: [...(!novo ? [{ label: ativo ? 'Desativar' : 'Reativar', value: 'toggle', cls: 'btn-ghost' }] : []), { label: 'Cancelar', value: null }, { label: 'Salvar', value: 'ok', cls: 'btn-primary' }],
+      actions: [...(!novo ? [{ label: 'Excluir', value: 'excluir', cls: 'btn-ghost neg' }, { label: ativo ? 'Desativar' : 'Reativar', value: 'toggle', cls: 'btn-ghost' }] : []), { label: 'Cancelar', value: null }, { label: 'Salvar', value: 'ok', cls: 'btn-primary' }],
       validate(el, v) {
-        if (v === 'toggle') return '';
+        if (v === 'toggle' || v === 'excluir') return '';
         if (!el.querySelector('[name=nome]').value.trim()) return 'Informe o nome do produto.';
         return U.num(el.querySelector('[name=preco]').value) > 0 ? '' : 'Informe o preço de venda.';
       }
     });
     if (!r) return;
+    if (r.value === 'excluir') {
+      if (!(await UI.confirm(`Excluir “${p.nome}”?\n\nO produto sai da lista e da tela de vendas. Vendas antigas continuam com o nome e o preço da época. Não dá para desfazer.`, 'Excluir produto', true))) return;
+      const j = await Ops.run('excluirProduto', { id: p.id }, { ok: 'Produto excluído.' });
+      if (j && j.removido) Store.forget('Produtos', [j.removido]);
+      if (j) this.renderSimples(this.view);
+      return;
+    }
     const nAtivo = r.value === 'toggle' ? !ativo : ativo;
     const j = await Ops.run('salvarProduto', { produto: { id: p && p.id, tipo: 'revenda', nome: r.data.nome || p.nome, preco: r.data.preco || p.preco, categoria: '', custo: 0, estoqueMin: 0, ativo: nAtivo, foto, removerFoto: semFoto } },
       { loading: foto ? 'Enviando foto…' : undefined, ok: r.value === 'toggle' ? (nAtivo ? 'Produto reativado.' : 'Produto desativado.') : 'Produto salvo.' });

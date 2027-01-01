@@ -100,7 +100,7 @@ const du=(d,n)=>vm.runInContext(`diaUtilMesSeguinte('${d}',${n})`,ctx); check('5
   check('exclui cliente sem histórico (apaga a linha)', q.ok && q.removido===id1 && !ctx.DB.rows('Clientes').some(c=>c.id===id1), q);
   const comSaldo=ctx.DB.rows('Clientes').find(c=>Math.abs(ctx.saldoCliente(c.id))>0.01);
   q=call('excluirCliente',{id:comSaldo.id,motivo:'teste saldo'},adm);
-  check('não exclui cliente com saldo em aberto', !q.ok && /saldo/.test(q.erro), q);
+  check('exclui cliente com saldo em aberto (só aviso) e registra o saldo na auditoria', q.ok && String(ctx.DB.rows('Clientes').find(c=>c.id===comSaldo.id).excluido)==='true' && ctx.DB.rows('Auditoria').some(a=>a.acao==='CLIENTE_EXCLUIDO' && /saldo em aberto/.test(a.motivo)), q);
   call('salvarCliente',{cliente:{nome:'Cliente Quitado',telefone:'15977776666'}},adm);
   const c2=ctx.DB.rows('Clientes').find(c=>c.nome==='Cliente Quitado');
   let v=call('registrarVenda',{forma:'fiado',clienteId:c2.id,confirmarExcecao:true,itens:[{produtoId:cafe.id,quantidade:1}]},adm,'KEXC');
@@ -109,7 +109,14 @@ const du=(d,n)=>vm.runInContext(`diaUtilMesSeguinte('${d}',${n})`,ctx); check('5
   q=call('excluirCliente',{id:c2.id,motivo:'não compra mais'},adm);
   const c3=ctx.DB.rows('Clientes').find(c=>c.id===c2.id);
   check('cliente quitado com histórico: some da lista, compras ficam', q.ok && c3 && String(c3.excluido)==='true' && ctx.DB.rows('Vendas').length===n, {q,c3});
-  check('exclusão fica na auditoria', ctx.DB.rows('Auditoria').filter(a=>a.acao==='CLIENTE_EXCLUIDO').length===2);
+  check('exclusão fica na auditoria', ctx.DB.rows('Auditoria').filter(a=>a.acao==='CLIENTE_EXCLUIDO').length===3);
+  let pr=call('salvarProduto',{produto:{nome:'Produto Novo Sem Venda',preco:2}},adm);
+  q=call('excluirProduto',{id:pr.produto.id},adm);
+  check('exclui produto nunca vendido (apaga a linha)', q.ok && q.removido===pr.produto.id && !ctx.DB.rows('Produtos').some(x=>x.id===pr.produto.id), q);
+  const nItens=ctx.DB.rows('Itens').length;
+  q=call('excluirProduto',{id:pao.id},adm);
+  const cf=ctx.DB.rows('Produtos').find(x=>x.id===pao.id);
+  check('produto já vendido: fica oculto e as vendas antigas continuam', q.ok && String(cf.excluido)==='true' && String(cf.ativo)==='false' && ctx.DB.rows('Itens').length===nItens, q);
 }
 /* Foto de produto */
 { let q=call('salvarProduto',{produto:{nome:'Brigadeiro',preco:3,foto:{mime:'image/jpeg',base64:'AAAA'}}},adm);
